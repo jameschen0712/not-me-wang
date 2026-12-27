@@ -35,10 +35,12 @@ export function objectIn(ctx, id, level, cx, cy, size, o = {}) {
 }
 // 小狗頭（先畫好存起來，很多地方會重複用）
 import { drawDogFace, drawCatFace } from './deps.js'
-const heads = {}
+let heads = {}, headPx = 0
 export function head(ctx, dog, x, y, s, mood = 'innocent') {
   const S = Math.ceil(s / 16) * 16, k = dog + S + mood
-  if (!heads[k]) { const c = document.createElement('canvas'); c.width = c.height = S * 2; const g = c.getContext('2d'); g.scale(2, 2)
+  if (!heads[k]) {
+    if ((headPx += S * S * 4) > 5e6) { for (const q in heads) heads[q].width = heads[q].height = 0; heads = {}; headPx = S * S * 4 }   // 不同大小越積越多，超過約 20MB 就整批重來
+    const c = document.createElement('canvas'); c.width = c.height = S * 2; const g = c.getContext('2d'); g.scale(2, 2)
     if (dog === 'cat') drawCatFace(g, S / 2, S * 0.54, S * 0.9, { t: 0 }); else drawDogFace(g, dog, S / 2, S * 0.54, S * 0.9, { t: 0.5, mood, bark: 0, tail: 0, tailAmp: 0, look: { x: 0, y: 0 } }); heads[k] = c }
   ctx.drawImage(heads[k], x - s / 2, y - s / 2, s, s)
 }

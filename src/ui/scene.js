@@ -7,7 +7,7 @@ import { label, FONT } from './type.js'
 const layers = {}
 export function room(ctx, i, x, y, w, h, t, dim = 0) {
   const k = `${i}|${dim}|${Math.round(w)}x${Math.round(h)}`
-  const L = layers[k] || (Object.keys(layers).length > 14 && Object.keys(layers).forEach(q => delete layers[q]), layers[k] = new Layer((c, W, H, T) => drawRoom(c, i, W, H, { t: T, dim }), 0.5))
+  const L = layers[k] || (Object.keys(layers).length > 14 && Object.keys(layers).forEach(q => { layers[q].free(); delete layers[q] }), layers[k] = new Layer((c, W, H, T) => drawRoom(c, i, W, H, { t: T, dim }), 0.5))
   ctx.save(); ctx.translate(x, y); L.paint(ctx, w, h, t, k); ctx.restore()
 }
 export const pos = (i, x, y, w, h) => floorPos(i, x, y, w, h)

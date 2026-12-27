@@ -8,12 +8,15 @@ import { createArbiter, createQuota } from '../net/crosstalk.js'
 
 const BOT_NAMES = ['阿福', '來旺', '小虎', '多多', '旺財', '肉包', '布丁']
 const SNAP = 1 / 14            // 對外送畫面的間隔（秒）
-const cleanName = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 8) || '無名'
+// 控制字元、換方向的字元會把別人的畫面弄亂；用 [...] 切才不會把表情符號切成一半
+const cleanName = s => [...(typeof s === 'string' ? s : '').slice(0, 99).replace(/[\u0000-\u001f\u007f\u200b\u200c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace(/\p{M}{3,}/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 8).join('').trim() || '無名'
+const num = (v, lo, hi, d) => typeof v === 'number' && v === v ? Math.min(hi, Math.max(lo, v)) : d
 
 class Base {
   constructor() { this.lobby = null; this.view = null; this.me = null; this.viewAt = 0; this.cb = {}; this.state = 'open' }
   on(cb) { this.cb = cb }
-  emit(name, ...a) { this.cb[name] && this.cb[name](...a) }
+  // 畫面出錯不能拖累遊戲：房主的迴圈還要繼續把畫面送給大家
+  emit(name, ...a) { try { this.cb[name] && this.cb[name](...a) } catch (e) { this.cb.trouble ? this.cb.trouble(e) : console.error(e) } }
   // 收到新畫面
   take(view, events) { this.view = view; if (view.truth) this.lastTruth = view.truth; if (view.court) { this.lastCourt = view.court; this.lastTruth = null } else if (view.phase === 'leave') this.lastCourt = this.lastTruth = null; this.viewAt = performance.now(); this.emit('view', view); if (events && events.length) for (const e of events) this.emit('event', e) }
   // 兩次更新之間，倒數照樣往下走
@@ -34,7 +37,7 @@ function ticker(ms, fn) {
 
 export class HostSession extends Base {
   constructor({ name, dog, online }) {
-    super(); this.host = true; this.arb = createArbiter(); this.quota = createQuota(); this.online = online; this.me = 'p0'; this.game = null; this.speed = 1; this.sent = {}; this.nb = 0
+    super(); this.host = true; this.arb = createArbiter(); this.quota = createQuota(); this.fuss = createQuota({ burst: 12, rate: 4 }); this.online = online; this.me = 'p0'; this.game = null; this.speed = 1; this.sent = {}; this.nb = 0
     this.lobby = { code: null, solo: !online, hostId: 'p0', mode: store.get('mode2', 'quick'), together: online, playing: false,
       players: [{ id: 'p0', name: cleanName(name), dog: dog || 'yuan', bot: false, mic: false, on: true }] }
   }
@@ -67,8 +70,8 @@ export class HostSession extends Base {
   msg(pid, m) {
     if (!m || typeof m !== 'object') return
     if (m.k === 'in') this.input(pid, m.m)
-    else if (m.k === 'dog') this.setDog(pid, m.dog)
-    else if (m.k === 'mic') this.setMic(pid, !!m.on)
+    else if (m.k === 'dog') { if (this.fuss(pid, performance.now() / 1000)) this.setDog(pid, m.dog) }   // 每換一次就要通知所有人，連點太快的不理
+    else if (m.k === 'mic') { const p = this.player(pid); if (!p) return; clearTimeout(p._m); if (this.fuss(pid, performance.now() / 1000)) this.setMic(pid, !!m.on); else p._m = setTimeout(() => this.setMic(pid, !!m.on), 1000) }
     else if (m.k === 'yap') this.yap(pid, m)
   }
   input(pid, m) { if (!this.game || !m || typeof m !== 'object') return; m.t === 'bark' ? this.hear(pid, m) : this.game.input(pid, m) }
@@ -93,7 +96,7 @@ export class HostSession extends Base {
   // 大廳試叫
   yap(pid, m) { this.hear(pid, m) }
   tell(pid, m) {
-    const o = { k: 'yap', id: pid, loud: +m.loud || 0, pitch: +m.pitch || 0, dur: +m.dur || 0.3 }
+    const o = { k: 'yap', id: pid, loud: num(m.loud, 0, 1, 0), pitch: num(m.pitch, 0, 1, 0), dur: num(m.dur, 0.05, 3, 0.3) }
     this.net && this.net.broadcast(o); if (pid !== this.me) this.emit('yap', o)
   }
   bark(b) { this.hear(this.me, b) }
@@ -101,7 +104,7 @@ export class HostSession extends Base {
   setDog(pid, dog) { const p = this.player(pid); if (!p || this.lobby.playing || !DOGS.some(d => d.id === dog)) return
     const o = this.lobby.players.find(q => q.dog === dog); if (o && o !== p) { if (!o.bot) return; o.dog = p.dog } p.dog = dog; this.sync() }
   pickDog(dog) { this.setDog(this.me, dog) }
-  setMic(pid, on) { const p = this.player(pid); if (!p) return; p.mic = on; this.game && this.game.setMic && this.game.setMic(pid, on); this.sync() }
+  setMic(pid, on) { const p = this.player(pid); if (!p || p.mic === on) return; p.mic = on; this.game && this.game.setMic && this.game.setMic(pid, on); this.sync() }
   mic(on) { this.setMic(this.me, on) }
   set(k, v) { this.lobby[k] = v; if (k === 'mode') store.set('mode2', v); this.sync() }
   addBot(quiet) {
@@ -112,7 +115,7 @@ export class HostSession extends Base {
   removeBot(id, quiet) { const L = this.lobby, b = id ? this.player(id) : L.players.filter(p => p.bot).pop(); if (b) L.players = L.players.filter(p => p !== b); quiet || this.sync() }
   sync() {
     const L = this.lobby; this.emit('lobby', L)
-    if (this.net) for (const p of L.players) if (!p.bot && p.id !== this.me && p.on) this.net.send(p.id, { k: 'lobby', you: p.id, lobby: { ...L, players: L.players.map(({ _t, ...q }) => q) } })
+    if (this.net) for (const p of L.players) if (!p.bot && p.id !== this.me && p.on) this.net.send(p.id, { k: 'lobby', you: p.id, lobby: { ...L, players: L.players.map(({ _t, _m, ...q }) => q) } })
   }
   // 開始／再來一場
   start(firstOwner, seed) {
@@ -133,7 +136,14 @@ export class HostSession extends Base {
   }
   toLobby() { this.stopLoop && this.stopLoop(); this.stopLoop = null; this.game = null; this.view = null; const L = this.lobby; L.playing = false
     L.players = L.players.filter(p => p.bot || p.on); L.players.forEach(p => { p.wait = false }); this.net && this.net.broadcast({ k: 'tolobby' }); this.sync(); this.emit('tolobby') }
+  // 引擎出錯：偶爾一次就跳過那一格；一直錯就把大家帶回大廳，房間和人都留著
   loop() {
+    try { this.step(); this.bad = 0 } catch (e) {
+      this.bad = (this.bad || 0) + 1; if (this.bad === 1) console.error(e)
+      if (this.bad > 40) { this.bad = 0; this.toLobby(); this.emit('sorry') }
+    }
+  }
+  step() {
     const g = this.game; if (!g) return
     const now = performance.now()
     // 切到背景時節拍會變慢，用時間差補；手機整個睡著時最多補 3 秒，等於幫大家按暫停
@@ -150,7 +160,7 @@ export class HostSession extends Base {
     for (const p of this.lobby.players) {
       if (p.bot || p.id === this.me || p.wait) continue
       const ev = g.drainEvents(p.id); if (!p.on || !this.net) continue
-      this.net.send(p.id, { k: 'v', v: this.slim(p.id, g.viewFor(p.id)), ev })
+      try { this.net.send(p.id, { k: 'v', v: this.slim(p.id, g.viewFor(p.id)), ev }) } catch (e) { console.error(e) }
     }
   }
   // 真相影片和照片很大又不會變：同一份只送一次，之後送代號
@@ -170,7 +180,7 @@ export class GuestSession extends Base {
   constructor({ code, name }) { super(); this.code = code; this.name = cleanName(name); this.cache = {}; this.state = 'joining'; this.lastMsg = 0 }
   async open() {
     this.net = await joinRoom(this.code, { name: this.name, onMsg: m => this.msg(m), onState: (s, why) => { this.state = s; if (s === 'lost') this.ended = true; this.emit('net', s, why) } })
-    this.code = this.net.code
+    this.code = this.net.code; this.odd = this.net.odd
     this.state = 'open'; return this
   }
   msg(m) {

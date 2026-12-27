@@ -8,20 +8,33 @@
 <meta name="theme-color" content="#2f7d63">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="不是我汪">
+<meta name="format-detection" content="telephone=no">
 <meta property="og:title" content="不是我汪">
 <meta property="og:description" content="這是誰咬的？叫朋友一起來喊冤。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://jameschen0712.github.io/not-me-wang/">
 <meta property="og:image" content="https://jameschen0712.github.io/not-me-wang/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="客廳被咬得亂七八糟，狗狗排排坐裝無辜">
 <meta property="og:locale" content="zh_TW">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=82fd1486">
+<link rel="stylesheet" href="style.css?v=eaf6474e">
 </head>
 <body>
 <div id="app"><p class="boot">狗狗正在回家的路上……</p></div>
+<script>
+// 打不開時的退路（故意用舊語法，舊手機也看得懂）：程式沒跑起來就說清楚，不要一直停在「狗狗正在回家」
+(function () {
+  function say(m) { var b = document.querySelector('.boot'); if (b) { b.innerHTML = m + '<br><br><a href="' + location.pathname + '?u=' + (+new Date()) + location.search.replace(/^\?/, '&').replace(/[<>"']/g, '') + '" style="color:inherit">重新整理</a>'; b.style.textAlign = b.style.alignContent = 'center'; b.style.padding = '24px'; } }
+  window.addEventListener('error', function (e) { var net = e.target && e.target.tagName; setTimeout(function () { say(net ? '網路斷了一下，檔案沒載完。' : '這個瀏覽器打不開。<br>請換最新的 Safari 或 Chrome。'); }, 300); }, true);
+  setTimeout(function () { say('網路有點慢，還在等……<br>太久的話換個網路再試。'); }, 12000);
+})();
+</script>
 <noscript>這個遊戲需要打開 JavaScript 才能玩。</noscript>
-<script type="module" src="app.js?v=813ac689"></script>
+<script type="module" src="app.js?v=86d22af5"></script>
 </body>
 </html>

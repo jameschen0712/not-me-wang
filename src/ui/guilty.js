@@ -33,11 +33,13 @@ export class GuiltyShot {
   }
   stop() { this.q = null }
   get on() { return !!this.q }
-  // 並排的位置：排一排或兩排，看哪種屁股比較大
+  // 並排的位置：排一排或兩排（後排少、前排多），看哪種屁股比較大；同一排可以疊到三成。回傳 top＝印章可以用到哪裡
   static grid(n, w, h, top, ls) {
-    const try1 = rows => { const cols = Math.ceil(n / rows), gh = (h - top) / rows; return { rows, cols, gh, s: Math.min(w / cols * 1.12, (gh - ls * 1.9) * 0.98) } }, G = n < 3 && w > h * 0.7 ? try1(1) : [try1(1), try1(2)].sort((p, q) => q.s - p.s)[0], out = []
-    for (let i = 0; i < n; i++) { const back1 = G.rows > 1 ? n - G.cols : 0, r = i < back1 ? 0 : G.rows - 1, m = r === 0 && G.rows > 1 ? back1 : n - back1, c = r === 0 ? i : i - back1, cw = Math.min(w / m, G.s * 1.3); out.push({ x: w / 2 + (c - (m - 1) / 2) * cw, y: top + G.gh * (r + 1) - ls * 1.75 - G.s * 0.5, s: G.s, cw, side: c < m / 2 ? 1 : -1 }) }
-    return out
+    const H = h - top * 0.86, lb = ls * 1.6, need = m => (m - 1) * 0.68 + 0.98, plan = rows => { const f = rows > 1 ? Math.ceil(n / 2) : n; return { rows, f, s: Math.min(w / need(f), (H - lb * rows) / (rows * 0.98)) } }
+    const pile = { rows: 1, f: 3, s: Math.min(w / 2.02, (H - lb) / 1.3) }   // 三隻：中間那隻墊高、躲在兩隻後面
+    if (n === 3 && pile.s > Math.max(plan(1).s, plan(2).s)) { const s = pile.s, y = h - lb - s * 0.5 - (H - lb - s * 1.3) * 0.35, cw = Math.min((w - s * 0.98) / 2, s * 0.6); return [-1, 0, 1].map(o => ({ x: w / 2 + o * cw, y: o ? y : y - s * 0.32, s, cw: s * 0.7, side: o > 0 ? -1 : 1, z: o ? 1 : 0 })) }
+    const G = n < 3 ? plan(1) : [plan(1), plan(2)].sort((p, q) => q.s - p.s)[0], { rows, f, s } = G, free = Math.max(0, H - (s * 0.98 + lb) * rows), step = rows < 2 && n === 2 ? Math.min(free, s * 0.22) : 0, gap = rows > 1 ? Math.min(free / 3, s * 0.16) : 0, y1 = h - lb - s * 0.5 - (free - step - gap) * 0.3
+    return Array.from({ length: n }, (_, i) => { const back = i < n - f, m = back ? n - f : f, c = back ? i : i - (n - f), cw = m > 1 ? Math.min((w - s * 0.98) / (m - 1), s * 1.2) : w, off = c - (m - 1) / 2; return { x: w / 2 + off * cw, y: y1 - (back ? s * 0.98 + lb + gap : 0) - (step && !c ? step : 0), s, cw: Math.min(cw, w), side: off <= 0 ? 1 : -1, z: (back ? 0 : 10) - Math.abs(off) + (step && c ? 1 : 0) } })
   }
   draw(ctx, w, h, t) {
     const q = this.q; if (!q) return false
@@ -48,9 +50,9 @@ export class GuiltyShot {
     const [bg, ray] = calm ? ['#9fd8b8', '#b6e4c9'] : one ? ['#ff8f73', '#ffb08a'] : ['#f5b52e', '#ffcf5a']
     ctx.globalAlpha = a; ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h); ctx.fillStyle = ray; const R = Math.hypot(w, h)
     for (let i = 0; i < 14; i++) { const g = i / 14 * 6.283 + t * 0.5; ctx.beginPath(); ctx.moveTo(w / 2, h * 0.52); ctx.lineTo(w / 2 + Math.cos(g) * R, h * 0.52 + Math.sin(g) * R); ctx.lineTo(w / 2 + Math.cos(g + 0.22) * R, h * 0.52 + Math.sin(g + 0.22) * R); ctx.fill() }
-    ctx.globalAlpha = 1; const zoom = still() ? 1 : 1 + clamp((e - IN) / HOLD) * (one ? 0.07 : 0.04), full = Math.min(h * 0.94, w * 1.2), ls = one ? clamp(w * 0.06, 18, 34) : clamp(w * 0.036, 13, 24), top = one ? 0 : Math.min(h * 0.27, w * 0.22), on = e > IN + 0.16 && k > 0.7
+    ctx.globalAlpha = 1; const zoom = still() ? 1 : 1 + clamp((e - IN) / HOLD) * (one ? 0.07 : 0.04), full = Math.min(h * 0.94, w * 1.2), ls = one ? clamp(w * 0.06, 18, 34) : clamp(w * 0.036, 13, 24), top = one ? 0 : Math.min(h * 0.24, w * 0.2), on = e > IN + 0.16 && k > 0.7
     const spots = one ? [{ x: w / 2, y: h * 0.52, s: full, cw: w }] : GuiltyShot.grid(n, w, h, top, ls), peek = clamp((e - IN - 0.3) * 8) * clamp((IN + HOLD - e) * 8)
-    show.forEach((d, i) => {
+    show.map((d, i) => [d, i]).sort((p, q) => (spots[p[1]].z || 0) - (spots[q[1]].z || 0)).forEach(([d, i]) => {   // 後排先畫，前排中間那隻最上面
       const g = spots[i], f = d.from || { x: g.x, y: g.y, s: g.s * 0.5 }, size = lerp((f.s || g.s * 0.5) * 0.8, g.s, k), amp = clamp(d.amp || 0), sh = still() || calm ? 0 : Math.sin(t * 70 + i) * size * 0.006
       drawDogRear(ctx, d.dog, lerp(f.x, g.x, k) + sh, lerp(f.y, g.y, k), size * zoom, { t: t + (one ? 0 : i * 0.13), tail: Math.sin(t * (calm ? 5 : 17) + i * 1.7) * clamp(0.25 + amp * 1.1, 0.25, one ? 1 : 0.8), force: one ? 1.8 : 1.2, side: g.side || 1, sweat: calm ? 0 : clamp(0.4 + amp), peek })
     })
@@ -59,7 +61,7 @@ export class GuiltyShot {
     if (e > IN + 0.16 && this.did < 1) { this.did = 1; sfx('stamp') }
     if (on) {
       const s = Math.min(w * 0.2, h * 0.17, 150), p = clamp((e - IN - 0.16) / 0.13), txt = calm ? '夾得真緊' : one ? '心虛' : '都很可疑'
-      stamp(ctx, txt, w * (one ? calm ? 0.42 : 0.28 : 0.5), one ? h * 0.17 : top * 0.56, one ? calm ? s * 0.7 : s : Math.min(top * 0.5, w * 0.17, 110), calm ? '#2f7d63' : '#d62f2f', p, one && !calm ? -0.16 : -0.06)
+      stamp(ctx, txt, w * (one ? calm ? 0.42 : 0.28 : 0.5), one ? h * 0.17 : top * 0.5, one ? calm ? s * 0.7 : s : Math.min(top * 0.48, w * 0.15, 104), calm ? '#2f7d63' : '#d62f2f', p, one && !calm ? -0.16 : -0.06)
     } else if (e < IN + 0.16 && e > 0.1) fatText(ctx, !one ? '到底是誰……' : calm ? '最會晃的是……' : '晃最大的是……', w / 2, h * 0.12, Math.min(w * 0.085, 48), { fill: '#fffef8', wobble: 0.5, maxW: w * 0.9 })
     ctx.restore(); return true
   }

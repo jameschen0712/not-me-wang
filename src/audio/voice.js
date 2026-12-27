@@ -31,19 +31,28 @@ export async function createVoice({ onBark, onLevel } = {}) {
     if (!ctx || ctx.state === 'closed') ctx = new AC();
     src = ctx.createMediaStreamSource(stream); an = ctx.createAnalyser(); an.fftSize = ctx.sampleRate > 50000 ? 4096 : 2048; an.smoothingTimeConstant = 0;
     zero = ctx.createGain(); zero.gain.value = 0; src.connect(an); an.connect(zero); zero.connect(ctx.destination); // Safari 要接到出口才會動；音量 0，不會放出來
-    stream.getAudioTracks()[0]?.addEventListener('ended', reopen);
+    stream.getAudioTracks()[0]?.addEventListener('ended', () => reopen());
   }
   function unwire() { try { src.disconnect(); an.disconnect(); zero.disconnect(); } catch { /* 已斷 */ } }
   const wake = () => { if (!stopped && ctx.state !== 'running') ctx.resume()?.catch?.(() => {}); };
+  // 來電之後 iOS 偶爾會卡在「中斷」怎麼叫都不醒：回來 1.5 秒還沒動，下一次碰螢幕就換一個新的
+  let stuckAt = 0;
+  const touch = () => {
+    if (stopped || reopening) return; if (ctx.state === 'running') { stuckAt = 0; return; }
+    wake(); const now = Date.now(); if (!stuckAt) { stuckAt = now; return; } if (now - stuckAt < 1500) return;
+    stuckAt = 0; let fresh; try { fresh = new AC(); } catch { return; }
+    unwire(); const old = ctx; ctx = fresh; try { old.close()?.catch?.(() => {}); } catch { /* 已經壞了 */ } det.reset(); wire(); wake();
+  };
   // iOS 來電、切 App 之後，麥克風可能被系統收走 → 回到前景時重新拿
-  async function reopen() {
+  async function reopen(force) {
     if (stopped || reopening || document.visibilityState === 'hidden') return;
-    const tr = stream.getAudioTracks()[0]; if (tr && tr.readyState === 'live') return wake();
+    const tr = stream.getAudioTracks()[0]; if (tr && tr.readyState === 'live' && !(tr.muted && force)) return wake();
     reopening = true;
-    try { session('play-and-record'); const s = await ask({ echoCancellation: true, noiseSuppression: true, autoGainControl: false }); if (stopped) { s.getTracks().forEach(t => t.stop()); return; } unwire(); stream = s; det.reset(); wire(); wake(); }
+    try { session('play-and-record'); const s = await ask({ echoCancellation: true, noiseSuppression: true, autoGainControl: false }); if (stopped) { s.getTracks().forEach(t => t.stop()); return; } unwire(); stream.getTracks().forEach(t => t.stop()); stream = s; if (muted) s.getAudioTracks().forEach(t => { t.enabled = false; }); det.reset(); wire(); wake(); }
     catch { /* 拿不回來就安靜；使用者可以重開麥克風 */ } finally { reopening = false; }
   }
-  const onVis = () => { if (document.visibilityState === 'visible') { wake(); reopen(); } };
+  // 切回來先等系統自己把麥克風還來；1.5 秒後還是啞的（被別的 App 拿走過）才重新要
+  const onVis = () => { if (document.visibilityState === 'visible') { wake(); reopen(); setTimeout(() => reopen(true), 1500); } };
 
   try { wire(); wake(); }
   catch (e) { stream.getTracks().forEach(t => t.stop()); ctx?.close?.(); session('auto'); throw new VoiceError('unsupported', String(e)); }
@@ -58,12 +67,12 @@ export async function createVoice({ onBark, onLevel } = {}) {
     for (const b of barks) onBark?.(b);
   }, 20);
   document.addEventListener('visibilitychange', onVis);
-  for (const e of ['pointerup', 'touchend']) window.addEventListener(e, wake, { passive: true });
+  for (const e of ['pointerup', 'touchend']) window.addEventListener(e, touch, { passive: true });
 
   return {
     stop() {
       if (stopped) return; stopped = true; clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVis); for (const e of ['pointerup', 'touchend']) window.removeEventListener(e, wake);
+      document.removeEventListener('visibilitychange', onVis); for (const e of ['pointerup', 'touchend']) window.removeEventListener(e, touch);
       unwire(); stream.getTracks().forEach(t => t.stop()); ctx.close()?.catch?.(() => {}); session('auto');
     },
     /** 靜音：連分析都停（不是只有不送出）。 */

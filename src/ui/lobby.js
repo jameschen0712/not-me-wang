@@ -5,6 +5,7 @@ import { drawDogFace } from './deps.js'
 import { drawQR } from './qr.js'
 import { mic, MIC_TEXT } from './mic.js'
 import { sfx } from './sfx.js'
+import { external, inApp, isIOS, BROWSER } from './compat.js'
 
 export class Lobby {
   constructor(app) {
@@ -34,12 +35,12 @@ export class Lobby {
       h('div', { class: 'lob-main' }, top,
         h('section', { class: 'sec pick-dog' }, h('h2', null, '選你的狗'), h('div', { class: 'dogs' }, this.dogs.map(x => x.b)), this.trait,
           h('div', { class: 'mic-row' }, this.micB, h('div', { class: 'meter', 'aria-hidden': 'true' }, this.meter)), this.micT,
-          /iP(hone|ad|od)/.test(navigator.userAgent) ? h('p', { class: 'mic-t mute' }, '沒有聲音的話，看一下 iPhone 側邊的靜音鍵') : null),
+          isIOS ? h('p', { class: 'mic-t mute' }, '沒有聲音的話，看一下 iPhone 側邊的靜音鍵') : null),
         h('section', { class: 'sec who' }, h('h2', null, this.count), this.list)),
       h('footer', { class: 'lob-foot' }, h('div', { class: 'seg', role: 'group', 'aria-label': '玩法' }, this.modeB.map(x => x[1])), this.startB))
     this.lobby(s.lobby)
   }
-  link() { const u = new URL(location.href); const peer = u.searchParams.get('peer'); u.search = ''; u.hash = ''; u.searchParams.set('room', this.app.session.lobby.code); if (peer) u.searchParams.set('peer', peer); return u.toString() }
+  link() { const u = new URL(location.href); const peer = u.searchParams.get('peer'); u.search = ''; u.hash = ''; u.searchParams.set('room', this.app.session.lobby.code); if (peer) u.searchParams.set('peer', peer); return external(u).toString() }
   async copy() {
     const s = this.link(), ok = '連結複製好了，貼給朋友'
     try { await navigator.clipboard.writeText(s); toast(ok); return } catch { /* 改用舊方法 */ }
@@ -87,7 +88,7 @@ export class Lobby {
   }
   frame(t) {
     this.t = t; const app = this.app
-    text(this.micT, MIC_TEXT[mic.status]); cls(this.micB, 'on', mic.status === 'on'); text(this.micB.querySelector('.lb'), mic.status === 'on' ? '關麥克風' : mic.status === 'asking' ? '等你允許' : '開麥克風')
+    text(this.micT, inApp && ['denied', 'none', 'unsupported'].includes(mic.status) ? `這個 App 裡打不開麥克風，用 ${BROWSER} 開就可以。按鈕叫也能玩` : MIC_TEXT[mic.status]); cls(this.micB, 'on', mic.status === 'on'); text(this.micB.querySelector('.lb'), mic.status === 'on' ? '關麥克風' : mic.status === 'asking' ? '等你允許' : '開麥克風')
     css(this.meter, '--v', String(Math.round(Math.min(1, mic.level) * 50) / 50))
     for (const x of this.dogs) { const g = begin(x.cv); if (!g) continue
       const v = x.p && app.voiceOf(x.p.id), mine = x.p && x.p.id === app.session.me

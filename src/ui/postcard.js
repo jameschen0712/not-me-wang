@@ -1,6 +1,7 @@
 // 「本局名場面」明信片：從這局的問話裡挑最好笑的一次，畫成一張可以傳給朋友的圖。
 import { h, btn, sheet, toast } from './dom.js'
 import { drawPostcard, POSTCARD_URL } from '../art/index.js'
+import { giveImage } from './compat.js'
 
 const CSS = `.pc { display: grid; justify-items: center; gap: 14px; }
 .pc-v { width: min(100%, calc((88vh - 200px) * .8)); width: min(100%, calc((88dvh - 200px) * .8)); aspect-ratio: 4 / 5; border: 4px solid var(--ink); background: #2f7d63; }
@@ -43,12 +44,8 @@ export function openPostcard(app, roundData) {
   const r = roundData || roundOf(app.session), data = r && r.truth && r.truth.items.length ? cardData(r) : null
   if (!data) { toast('這局什麼都沒壞，沒有名場面'); return false }
   let url = null, file = null, gone = false
-  const can = f => matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [f] })
-  const save = () => { const a = h('a', { href: url, download: file.name }); document.body.append(a); a.click(); a.remove(); toast('圖片存好了，傳給朋友吧') }
   const go = btn('傳給朋友', async () => {
-    if (!file) return
-    if (!can(file)) return save()
-    try { await navigator.share({ files: [file], title: '不是我汪', text: `這是誰咬的？https://${POSTCARD_URL}/` }) } catch (e) { if (!e || e.name !== 'AbortError') save() }
+    if (file) giveImage(file, { text: `這是誰咬的？https://${POSTCARD_URL}/`, say: '圖片存好了，傳給朋友吧' })
   }, { cls: 'big yellow', t: 'pc-share' })
   go.disabled = true
   const view = h('div', { class: 'pc-v' })
@@ -59,6 +56,7 @@ export function openPostcard(app, roundData) {
     const fail = () => { if (!gone) toast('這台裝置做不出圖片，直接截圖也可以') }
     try { drawPostcard(c.getContext('2d'), 1080, 1350, data) } catch (e) { console.error(e); return fail() }
     c.toBlob(b => {
+      c.width = c.height = 0
       if (!b) return fail(); if (gone) return
       file = new File([b], '不是我汪.png', { type: 'image/png' }); url = URL.createObjectURL(b)
       view.append(h('img', { src: url, alt: `${data.owner}問這是誰咬的，狗狗互相指來指去` })); go.disabled = false

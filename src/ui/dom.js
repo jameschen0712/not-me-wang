@@ -61,11 +61,20 @@ export function canvas(className, attrs) {
   ro && ro.observe(c)
   return c
 }
+// 畫質：0 正常、1 解析度降到 1.5、2 再降到 1.25 並且每秒只畫 30 格。手機跑不動時自動往下降（見 main.js）
+export const quality = { level: 0 }
+export const dprNow = () => Math.min(window.devicePixelRatio || 1, [2, 1.5, 1.25][quality.level])
+// iPhone 的畫布記憶體有總量上限，換畫面時把舊畫布縮成 0，不等系統慢慢回收
+const layers = new Set()
+export function freeCanvases(el) {
+  for (const l of layers) l.free(); layers.clear()
+  if (el) for (const c of el.querySelectorAll('canvas')) { ro && ro.unobserve(c); c.width = c.height = 0 }
+}
 // 每格呼叫：依裝置像素調整大小、清空，回傳 {ctx,w,h}；還沒排版好就回傳 null
 export function begin(c, keep) {
   const w = c._w ?? c.clientWidth, hh = c._h ?? c.clientHeight
   if (!w || !hh) return null
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const dpr = dprNow()
   const W = Math.round(w * dpr), H = Math.round(hh * dpr)
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H }
   const ctx = c._ctx || (c._ctx = c.getContext('2d'))
@@ -77,7 +86,7 @@ export function begin(c, keep) {
 export class Layer {
   constructor(draw, every = 0) { this.draw = draw; this.every = every; this.key = null }
   paint(ctx, w, h, t, key = '') {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = dprNow(); layers.add(this)
     const k = `${Math.round(w)}x${Math.round(h)}|${dpr}|${key}|${this.every ? Math.floor(t / this.every) : 0}`
     if (k !== this.key) {
       this.key = k
@@ -88,6 +97,7 @@ export class Layer {
     }
     ctx.drawImage(this.c, 0, 0, w, h)
   }
+  free() { this.key = null; if (this.c) { this.c.width = this.c.height = 0; this.c = null } }
 }
 
 export const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches

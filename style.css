@@ -49,7 +49,7 @@ canvas { display: block; }
 }
 
 /* ── 抽屜與紙張 ── */
-.sheet { position: absolute; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { position: absolute; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; padding-bottom: var(--kb, 0px); }
 .shade { position: absolute; inset: 0; background: rgba(28, 40, 36, .62); }
 .paper { position: relative; width: 100%; max-width: 560px; max-height: 88%; overflow: auto; overscroll-behavior: contain; background: var(--paper); border-top: 5px solid var(--ink); padding: 16px calc(18px + var(--sr)) calc(20px + var(--sb)) calc(18px + var(--sl)); outline: none; animation: up .2s cubic-bezier(.2, 1.3, .5, 1); }
 @keyframes up { from { transform: translateY(40px); } }
@@ -62,6 +62,10 @@ canvas { display: block; }
 .inp:focus { outline: 4px solid var(--yellow); outline-offset: 0; } .inp::placeholder { color: #a59d92; font-weight: 600; }
 .inp.code { font-size: 32px; letter-spacing: .3em; text-transform: uppercase; }
 .err { color: #b3201f; font-weight: 800; } .err:empty, .busy-t:empty { display: none; } .busy-t { font-weight: 800; }
+.apptip { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--ink); color: var(--paper); padding: 8px 8px 8px 14px; font-size: 16px; font-weight: 800; line-height: 1.3; } .apptip .btn { flex: none; box-shadow: none; }
+.home > .apptip { position: absolute; left: 0; right: 0; top: 0; z-index: 3; padding: calc(8px + var(--st)) calc(10px + var(--sr)) 8px calc(14px + var(--sl)); }
+.oops { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 18px; padding: 24px; text-align: center; background: var(--wall); } .oops h2 { font-size: 30px; font-weight: 900; } .oops p { font-size: 18px; font-weight: 700; } .oops .btn { max-width: 360px; }
+.saveimg { display: block; width: auto; max-width: 100%; max-height: 62vh; margin: 0 auto; border: 4px solid var(--ink); -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
 .offscreen { position: fixed; left: -999px; }
 .linktext { user-select: all; -webkit-user-select: all; word-break: break-all; font-size: 18px; font-weight: 700; background: #fff; border: 2px dashed var(--ink); padding: 12px; }
 .toast { position: fixed; left: 50%; bottom: calc(96px + var(--sb)); transform: translate(-50%, 20px); background: var(--ink); color: var(--paper); font-weight: 800; font-size: 17px; padding: 12px 20px; z-index: 90; opacity: 0; pointer-events: none; transition: .18s; max-width: 90vw; width: max-content; text-align: center; }

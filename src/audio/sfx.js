@@ -73,7 +73,7 @@ const roll = (r, sec, dens = 24) => { const o = make(sec + 0.15), n = Math.round
 const rollDur = o => Math.round(clamp(+o.dur || 1.5, 0.6, 5) * 20) / 20;
 /** 小提琴：notes=[[開始,Hz,長度]]，一弓拉到底，音跟音之間用滑的 */
 function violin(r, notes, sec) {
-  const o = make(sec), body = [new SVF(480, 3), new SVF(1150, 3), new SVF(2700, 2.2)], end = notes.at(-1)[0] + notes.at(-1)[2]; let ph = 0, k = 0, f = notes[0][1];
+  const o = make(sec), body = [new SVF(480, 3), new SVF(1150, 3), new SVF(2700, 2.2)], end = notes[notes.length - 1][0] + notes[notes.length - 1][2]; let ph = 0, k = 0, f = notes[0][1];
   for (let i = 0; i < o.length; i++) {
     const t = i / SR; while (k < notes.length - 1 && t >= notes[k + 1][0]) k++;
     f += (notes[k][1] - f) * 0.0009; const on = t - notes[k][0], fall = k === notes.length - 1 ? Math.max(0, on - 0.55) : 0;

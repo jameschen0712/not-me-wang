@@ -9,6 +9,7 @@ import { badge, head, tie } from './bits.js'
 import { sfx } from './sfx.js'
 import { openPostcard, roundOf, cardData } from './postcard.js'
 import { drawPostcard } from '../art/index.js'
+import { giveImage } from './compat.js'
 
 const INK = '#2a2025', LIE = RULES.believed?.lie ?? 2
 
@@ -33,7 +34,7 @@ export class Score extends Shell {
   thumb() {
     const r = roundOf(this.s), data = r && r.truth && r.truth.items.length ? cardData(r) : null; if (!data) return
     const c = document.createElement('canvas'); c.width = 432; c.height = 540; try { drawPostcard(c.getContext('2d'), 432, 540, data) } catch (e) { console.error(e); return }
-    this.card.append(h('img', { src: c.toDataURL('image/png'), alt: '' })); this.foot.classList.remove('solo'); this.foot.prepend(this.card); this.go.before(this.tip)
+    this.card.append(h('img', { src: c.toDataURL('image/png'), alt: '' })); c.width = c.height = 0; this.foot.classList.remove('solo'); this.foot.prepend(this.card); this.go.before(this.tip)
   }
   // 這局每一塊點心怎麼來的
   why(v, r) {
@@ -93,8 +94,7 @@ export class Final extends Shell {
   async share() {
     const v = this.s.view, c = document.createElement('canvas'); c.width = 1080; c.height = 1350; const x = c.getContext('2d'); drawShare(x, 1080, 1350, v)
     const blob = await new Promise(r => c.toBlob(r, 'image/png')); if (!blob) return toast('這台裝置做不出圖片，直接截圖也可以'); const file = new File([blob], '不是我汪.png', { type: 'image/png' })
-    if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: '不是我汪' }); return } catch (e) { if (e && e.name === 'AbortError') return } }
-    const u = URL.createObjectURL(blob), a = h('a', { href: u, download: '不是我汪.png' }); document.body.append(a); a.click(); a.remove(); toast('圖片存到下載資料夾了'); setTimeout(() => URL.revokeObjectURL(u), 9000)
+    c.width = c.height = 0; giveImage(file, { say: '圖片存到下載資料夾了' })
   }
 }
 const ranks = v => v.score.rows.map(r => { const p = v.players.find(q => q.id === r.id); return { id: r.id, dog: p.dog, name: p.name, treats: r.after, place: 1 + v.score.rows.filter(q => q.after > r.after).length } })

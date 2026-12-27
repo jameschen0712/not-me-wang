@@ -39,7 +39,7 @@ export function drawCeremony(ctx, w, h, o = {}) {
   const left = [], right = []; mid.forEach((r, i) => (i % 2 ? right.push(r) : left.unshift(r)));
   const cwC = champs.length > 2 ? 1.12 : champs.length === 2 ? 1.34 : R.length > 4 ? 1.6 : 1.8, cols = [...left.map(r => [r, 1]), ...champs.map(r => [r, cwC]), ...right.map(r => [r, 1])]; if (corner || maxP > 1 && R.length < 6) cols.push([corner, 1.22]);
   const pad = Math.min(w * 0.03, 26), total = cols.reduce((a, c) => a + c[1], 0), unit = Math.min((w - pad * 2) / total, h * 0.42), x0 = (w - unit * total) / 2, u = clamp(Math.min(w / 390, h / 330), 0.7, 2.4);
-  const nh = clamp(h * 0.17, 50, 104), base = h - nh, big = Math.min(unit * cwC * 1.42, h * (champs.length > 1 ? 0.4 : 0.45)), small = Math.min(unit * 1.42, big * 0.8, h * 0.34);
+  const nh = clamp(h * 0.17, 50, 104), base = h - nh, big = Math.min(unit * cwC * 1.42, h * (champs.length > 1 ? 0.4 : 0.45), (base - h * 0.25) / 1.16), small = Math.min(unit * 1.42, big * 0.8, h * 0.34);
   const slots = []; let cx = x0; for (const [r, k] of cols) { slots.push({ r, x: cx + unit * k / 2, w: unit * k }); cx += unit * k; }
   const champX = slots.filter(s => champs.includes(s.r)).reduce((a, s) => a + s.x, 0) / champs.length;
   // 揭曉時間：後面的先出場

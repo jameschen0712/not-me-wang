@@ -2,6 +2,10 @@
 
 /** 專屬前綴：PeerJS 公用中繼上還有別人的遊戲，不要撞到。 */
 export const PREFIX = 'not-me-wang-v1-';
+/** 協定版本：新舊網頁真的講不通時才加一（訊息格式、規則欄位改到不相容）。不同就不讓進房，請對方重新整理。沒帶版本的舊網頁當作 1 */
+export const PROTO = 1;
+/** 這份網頁的編號（build.mjs 依原始碼算出來）。只是不同、不一定不相容：照樣能玩，提醒一聲就好 */
+export const BUILD = typeof __BUILD__ === 'string' ? __BUILD__ : 'dev';
 
 // 去掉 0/O、1/I/L、2/Z、5/S、8/B、U/V 這些念出來或看起來會混的字；沒有母音，也就不會湊出奇怪的單字。
 const ALPHABET = 'CDFGHJKMNPQRTWXY34679';
@@ -43,12 +47,12 @@ export function peerServerFrom(search) {
 }
 
 export class NetError extends Error {
-  /** code：notfound｜full｜timeout｜network */
+  /** code：notfound｜full｜timeout｜network｜version｜unsupported */
   constructor(code, detail = '') { super(detail || code); this.name = 'NetError'; this.code = code; this.detail = detail; }
 }
 /** PeerJS 的錯誤種類 → 我們的 code */
 export function errorCode(type) {
-  return type === 'peer-unavailable' ? 'notfound' : 'network';
+  return type === 'peer-unavailable' ? 'notfound' : type === 'browser-incompatible' ? 'unsupported' : 'network';
 }
 
 // ---- 切包：手機瀏覽器單一訊息上限約 64KB，真相回放可能更大 ----

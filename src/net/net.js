@@ -1,7 +1,7 @@
 // 開房／加入／重連。房主的瀏覽器就是伺服器；PeerJS 只負責牽線，遊戲資料走兩端直連的 DataChannel。
 import { Peer } from 'peerjs';
 import { RULES } from '../data.js';
-import { NetError, Seats, cleanName, decoder, encode, errorCode, hostPeerId, makeCode, makeToken, normalizeCode, packer, peerServerFrom, unpacker, PREFIX } from './protocol.js';
+import { NetError, Seats, cleanName, decoder, encode, errorCode, hostPeerId, makeCode, makeToken, normalizeCode, packer, peerServerFrom, unpacker, BUILD, PREFIX, PROTO } from './protocol.js';
 
 export { NetError, normalizeCode } from './protocol.js';
 
@@ -15,14 +15,23 @@ const LAGGY = 64 * 1024;    // lossy 訊息：對方塞車超過這個量就先�
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const call = (fn, ...a) => { try { return fn?.(...a); } catch (e) { console.error(e); } };
 
+// STUN：告訴手機自己在網路上的位址，兩邊才找得到對方。一家掛掉還有另一家。
+// TURN（轉送站）：兩邊都直連不了時才需要，例如公司網路、部分 4G。PeerJS 送的那組作者說 2024 年初就停了，留著只是萬一復活；
+// 要真的補上得有人申請帳號，把 { urls, username, credential } 加進來就好。
+const ICE = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+];
 function peerOptions() {
   const custom = peerServerFrom(globalThis.location?.search);
-  return { debug: 0, ...(custom || {}) };
+  return { debug: 0, config: { iceServers: ICE, sdpSemantics: 'unified-plan' }, ...(custom || {}) };
 }
 
 /** 建一個 Peer，等到牽線伺服器說好。 */
 function openPeer(id, timeout) {
   return new Promise((resolve, reject) => {
+    // 有些 App 的內建瀏覽器、iPhone 的「封閉模式」整個沒有 WebRTC
+    if (typeof RTCPeerConnection === 'undefined') return reject(new NetError('unsupported', 'webrtc'));
     let done = false;
     const peer = new Peer(id, peerOptions());
     const fail = (code, detail) => { if (done) return; done = true; clearTimeout(timer); peer.destroy(); reject(new NetError(code, detail)); };
@@ -107,6 +116,7 @@ export async function hostRoom({ onJoin, onLeave, onMsg, onState, max = RULES.ma
     function hello(msg) {
       clearTimeout(timer);
       if (closed) return refuse('notfound');
+      if ((msg.pv || 1) !== PROTO) return l.send({ k: 'no', code: 'version', pv: PROTO }), setTimeout(() => l.close(), 500);
       const token = typeof msg.token === 'string' && msg.token.length >= 8 ? msg.token.slice(0, 64) : makeToken();
       const got = seats.claim(token, cleanName(msg.name), Date.now());
       if (!got) return refuse(seats.locked ? 'playing' : 'full');
@@ -115,7 +125,7 @@ export async function hostRoom({ onJoin, onLeave, onMsg, onState, max = RULES.ma
       const old = seat.link, samePage = seat.page === msg.page;
       l.slim = msg.z === 1; seat.link = l; seat.page = msg.page; seat.seen = Date.now();
       if (old) { if (!samePage) old.send({ k: 'no', code: 'replaced' }); setTimeout(() => old.close(), 500); }
-      l.send({ k: 'hi', pid: seat.pid, token });
+      l.send({ k: 'hi', pid: seat.pid, token, b: BUILD });
       const wasOn = seat.on; seat.on = true;
       if (!wasOn || got.back) call(onJoin, seat.pid, { name: seat.name, back: got.back });
     }
@@ -213,10 +223,10 @@ function connectOnce(code, hello, timeout) {
         if (done && r.pid) { r.onMsg ? r.onMsg(msg) : r.early.push(msg); return; }
         if (msg.k === 'hi') {
           done = true; clearTimeout(timer);
-          Object.assign(r, { pid: msg.pid, token: msg.token, link: l, peer });
+          Object.assign(r, { pid: msg.pid, token: msg.token, build: msg.b, link: l, peer });
           setTimeout(() => { if (!peer.destroyed) peer.disconnect(); }, 8000); // 牽完線就不用再占用公用中繼
           resolve(r);
-        } else if (msg.k === 'no') fail(msg.code === 'notfound' ? 'notfound' : 'full', msg.code);
+        } else if (msg.k === 'no') msg.code === 'version' ? fail('version', msg.pv > PROTO ? 'me' : 'host') : fail(msg.code === 'notfound' ? 'notfound' : 'full', msg.code);
       }, info => { if (done) r.onClose ? r.onClose(info) : (r.dead = info); else fail(info.iceFailed ? 'network' : 'notfound', 'closed'); });
       conn.on('open', () => l.send({ k: 'hello', ...hello }));
     }, e => fail(e.code, e.detail));
@@ -224,7 +234,7 @@ function connectOnce(code, hello, timeout) {
 }
 
 /**
- * 加入房間。失敗丟 NetError，code 是 notfound｜full｜timeout｜network。
+ * 加入房間。失敗丟 NetError，code 是 notfound｜full｜timeout｜network｜version（新舊網頁講不通，detail：me 我舊｜host 他舊）｜unsupported。
  * 回傳 { pid, code, send, close }。斷線時 send 回傳 false（不補送，畫面以房主的狀態為準）。
  * onState('lost', why)：why 是 closed（房主關了）｜kicked｜replaced（同一個人在別的分頁開了）｜gone（一直接不回來）。
  */
@@ -233,7 +243,7 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
   if (!code) throw new NetError('notfound', 'format');
   if (globalThis.navigator?.onLine === false) throw new NetError('network', 'offline');
   const key = 'nmw:token:' + code, page = makeToken();
-  const hello = { name: cleanName(name), token: token || store.get(key) || makeToken(), page, z: 1 };
+  const hello = { name: cleanName(name), token: token || store.get(key) || makeToken(), page, z: 1, pv: PROTO, b: BUILD };
 
   let cur;
   try { cur = await connectOnce(code, hello, OPEN_TIMEOUT); }
@@ -293,7 +303,7 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
         // 通道是對方乾淨關掉的、而且牽線伺服器也找不到他 → 房主真的走了。
         // 若只是沒聲音，多半是房主的手機在背景，再等等。
         if (e.code === 'notfound' && cur.dead && !cur.dead.iceFailed) return finish('closed');
-        if (e.code === 'full') return finish(e.detail);
+        if (e.code === 'full' || e.code === 'version') return finish(e.code === 'full' ? e.detail : 'version');
         if (Date.now() > until) return finish('gone');
       }
       await new Promise(r => { nudge = r; setTimeout(r, 1200); });
@@ -311,9 +321,10 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
   document.addEventListener('visibilitychange', onVis);
   window.addEventListener('online', onVis);
 
+  const odd = !!cur.build && cur.build !== BUILD;
   adopt(cur);
   return {
-    pid: cur.pid, code,
+    pid: cur.pid, code, odd, // odd：房主的網頁和我的不是同一版
     get state() { return state; },
     send(msg) { return state === 'open' && cur.link.send({ k: 'm', d: msg }); },
     close() { if (state === 'lost') return; cur.link.send({ k: 'bye' }); store.del(key); finish('left'); },

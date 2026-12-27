@@ -3,6 +3,7 @@ import { h, btn, canvas, begin, store, toast, sheet, still, clamp } from './dom.
 import { normalizeCode } from './deps.js'
 import { drawHomeScene } from '../art/index.js'
 import { sfx, barkSound } from './sfx.js'
+import { appTip } from './compat.js'
 
 // 直式：大圖鋪滿、按鈕疊在下方地板上；寬螢幕沿用 style.css 的右側面板
 const CSS = `@media not all and (min-aspect-ratio: 1/1) {
@@ -28,7 +29,7 @@ export class Home {
         btn('自己先試玩', () => app.solo(), { cls: 'text', t: 'solo' }),
         btn('怎麼玩', () => app.howto(), { cls: 'text', t: 'howto' }),
         btn('設定', () => app.settings(), { cls: 'text', t: 'set' })))
-    this.el = h('div', { class: 'home home-s2' }, h('style', null, CSS), this.cv, this.panel)
+    this.el = h('div', { class: 'home home-s2' }, h('style', null, CSS), this.cv, this.panel, appTip())
     this.el.addEventListener('pointermove', e => { this.look = { x: clamp(e.clientX / innerWidth * 2 - 1, -1, 1), y: clamp(e.clientY / innerHeight * 2 - 0.8, -1, 1) } })
   }
   name(kind, code) { nameSheet(this.app, kind, code) }
@@ -64,14 +65,14 @@ export function nameSheet(app, kind, code) {
     const n = name.value.trim(); let c = code
     if (needCode) { c = normalizeCode(cd.value); if (!c) { err.textContent = '房號是 4 碼英文和數字，看一下朋友的畫面'; sfx('deny'); cd.focus(); return } }
     if (!n) { err.textContent = '先取個名字，朋友才知道是你'; sfx('deny'); name.focus(); return }
-    store.set('name', n); err.textContent = ''; go.disabled = true; form.classList.add('busy'); st.textContent = kind === 'host' ? '正在開房間……' : '正在找房間，大約要幾秒……'
+    store.set('name', n); err.textContent = ''; alt.hidden = true; go.disabled = true; form.classList.add('busy'); st.textContent = kind === 'host' ? '正在開房間……' : '正在找房間，大約要幾秒……'
     const e = kind === 'host' ? await app.hostGame(n) : await app.joinGame(c, n)
     go.disabled = false; form.classList.remove('busy'); st.textContent = ''
-    if (e) { err.textContent = e; sfx('deny') }
+    if (e) { err.textContent = e; sfx('deny'); alt.hidden = !app.netFail }
   }, { cls: 'big yellow', t: 'go', sfx: 'bell' })
-  const st = h('p', { class: 'busy-t', role: 'status' })
+  const st = h('p', { class: 'busy-t', role: 'status' }), alt = btn('先自己試玩', () => app.solo(), { cls: 'white', t: 'alt-solo' }); alt.hidden = true   // 連不上時的退路
   const form = h('form', { class: 'nform', onsubmit: e => { e.preventDefault(); go.click() } },
-    needCode ? [h('label', { for: 'cd' }, '房號'), cd] : null, h('label', { for: 'nm' }, '你的名字'), name, err, st, go)
+    needCode ? [h('label', { for: 'cd' }, '房號'), cd] : null, h('label', { for: 'nm' }, '你的名字'), name, err, st, go, alt, code ? appTip(code) : null)
   sheet(code ? `加入房間 ${code}` : kind === 'host' ? '開一個新房間' : '加入朋友的房間', form)
   setTimeout(() => (needCode ? cd : name).focus(), 60); void toast
 }
