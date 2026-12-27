@@ -22,10 +22,10 @@ function catHead(ctx, t, o = {}) {
   // 條碼頭：三撮從左旁分到右
   for (const [x, l] of [[-19, 0], [-3, 1], [13, 2]]) line(ctx, [[x - 9, -35 + l * 1.4], [x - 2, -45 + l], [x + 9, -43 + l * 1.2], [x + 17, -30 + l]], 4.6, C.deep, 0.9, 0.2);
   // 眼：永遠半閉
-  const bl = (t * 0.21) % 1 > 0.97, lx = o.lookx || 0;
+  const bl = t % 4.7 > 4.58, lx = o.lookx || 0;
   for (const s of [-1, 1]) {
     const x = s * 24, y = -3, rx = 15, ry = 13;
-    if (bl) { line(ctx, [[x - rx, y + 2], [x, y + 5], [x + rx, y + 2]], 5); continue; }
+    if (bl) { line(ctx, [[x - rx - 1, y], [x - rx * 0.4, y + 5.4], [x + rx * 0.4, y + 5.4], [x + rx + 1, y]], 5.2, INK, 0.6, 0.6); for (const q of [0.45, 0.85]) line(ctx, [[x + s * rx * q, y + 5.6 - q * 3], [x + s * (rx * q + 3.4), y + 10.6 - q * 3]], 2.8, INK, 0.9, 0.3); line(ctx, [[x - 9, y + ry + 3], [x, y + ry + 5], [x + 9, y + ry + 3]], 2.4, C.deep); continue; }
     shape(ctx, oval(x, y, rx, ry, s + 4, 0.02, 12), { fill: C.eye, w: 4 });
     dot(ctx, x + lx * 7, y + 5, 3.6, '#1c1316', 7); dot(ctx, x + lx * 7 - 1.4, y + 2.4, 1.4, '#fff');
     ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, Math.PI - 0.06, TAU + 0.06); ctx.closePath(); ctx.fillStyle = C.shade; ctx.fill();

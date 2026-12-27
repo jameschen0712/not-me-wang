@@ -1,9 +1,9 @@
 // 第一次玩的三頁說明：一頁一句話＋一張動畫
 import { h, btn, canvas, begin, Layer, store, clamp, easeOut, back } from './dom.js'
-import { drawDog, drawDogFace, drawObject, floorPos, drawRoom } from './deps.js'
+import { drawDog, drawDogFace, floorPos, drawRoom, drawDogArm } from './deps.js'
 import { heightWall } from './wall.js'
 import { fatText, stamp } from './type.js'
-import { drawPaw, drawTreat, objectIn } from './bits.js'
+import { reach, drawTreat, objectIn } from './bits.js'
 
 const PAGES = [
   ['主人出門了，把家裡咬爛。咬越爛，點心越多。', (o, c, w, H, t) => {
@@ -13,11 +13,11 @@ const PAGES = [
     for (let i = 0; i < 3; i++) { const a = clamp((k - 0.6 - i * 0.9) * 2); if (a) drawTreat(c, w * (0.72 + i * 0.09), H * (0.4 - 0.14 * back(a)), w * 0.045 * back(a)) }
   }],
   ['主人問「這是誰咬的？」快壓住尾巴、叫兩聲、指別人！', (o, c, w, H, t) => {
-    o.b.paint(c, w, H, t); const k = t % 4, r = clamp((k - 1.8) * 5), s = Math.min(w * 0.56, H * 0.72)
+    o.b.paint(c, w, H, t); const k = t % 4, r = clamp((k - 1.8) * 5), s = Math.min(w * 0.49, H * 0.72)
     const bk = k < 1.6 ? Math.max(0, Math.sin(k * 9)) : 0
-    drawDogFace(c, 'mochi', w * 0.27, H * 0.52, s, { t, mood: k < 1.8 ? 'sad' : 'innocent', bark: bk, crumbs: ['brown'], tail: Math.sin(t * 12) * 0.9, tailAmp: 0.22, look: { x: 1, y: 0 } })
-    drawDogFace(c, 'yuan', w * 0.74, H * 0.52, s, { t, mood: r ? 'shock' : 'innocent', bark: 0, tail: Math.sin(t * 3) * 0.3, tailAmp: 0.22, look: { x: -1, y: 0 } })
-    if (r) drawPaw(c, w * 0.34, H * 0.7, w * 0.6, H * 0.6, back(r), '#e8964a', '#fff6e6', s * 0.12)
+    drawDogFace(c, 'mochi', w * 0.25, H * 0.52, s, { t, mood: k < 1.8 ? 'sad' : 'innocent', bark: bk, crumbs: ['brown'], tail: Math.sin(t * 12) * 0.9, tailAmp: 0.22, hide: r ? 'right' : null, look: { x: 1, y: 0 } })
+    drawDogFace(c, 'yuan', w * 0.77, H * 0.52, s, { t, mood: r ? 'shock' : 'innocent', bark: 0, tail: Math.sin(t * 3) * 0.3, tailAmp: 0.22, look: { x: -1, y: 0 } })
+    if (r) { const q = reach({ cx: w * 0.25, cy: H * 0.52, f: s }, { cx: w * 0.77, cy: H * 0.52, f: s }); drawDogArm(c, 'mochi', q.x0, q.y0, q.x1, q.y1, s, back(r)) }
   }],
   ['被主人說中，點心全部歸他。最後一起看真相！', (o, c, w, H, t) => {
     o.b.paint(c, w, H, t); const k = t % 4, s = Math.min(w * 0.8, H * 0.86), on = k > 1.3

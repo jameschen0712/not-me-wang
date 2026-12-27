@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DOGS, OBJECTS } from '../src/data.js';
-import { SR, loudness, peak } from '../src/audio/dsp.js';
+import { SR, SVF, loudness, peak } from '../src/audio/dsp.js';
 import { synthBark, mood } from '../src/audio/bark.js';
-import { ALIAS, MATERIALS, SFX, sfxKey, sfxName, synthSfx, variants } from '../src/audio/sfx.js';
+import { ALIAS, MATERIALS, SFX, createTail, sfxKey, sfxName, synthSfx, variants, wagOpts } from '../src/audio/sfx.js';
 import { TUNE_NAMES, TUNE_ALIAS, renderTune, tune, tuneName } from '../src/audio/tunes.js';
 
 function healthy(b, name) {
@@ -35,12 +35,12 @@ test('每個音效：不爆音、不無聲、響度照設定', () => {
 
 test('音效名稱：引擎事件、別名、畫面用到的名字都有聲音', () => {
   for (const n of Object.values(ALIAS)) assert.ok(SFX[n], n);
-  for (const n of ['noise', 'chew', 'level', 'rub', 'camWarn', 'camOn', 'catBreak', 'ask', 'reveal', 'phase', 'taken']) assert.ok(sfxName(n), n);
+  for (const n of ['noise', 'chew', 'level', 'rub', 'camWarn', 'camOn', 'catBreak', 'ask', 'reveal', 'phase', 'taken', 'shout', 'shoutHeard', 'shoutSafe', 'ownerAsk', 'ownerSigh', 'ownerVerdict', 'wronged', 'wag']) assert.ok(sfxName(n), n);
   for (const n of ['home', 'office', 'mischief', 'pick', 'keys', 'court', 'verdict', 'truth', 'score', 'final', 'win']) assert.ok(tuneName(n), n);
   const ui = new URL('../src/ui/', import.meta.url), miss = [];
   for (const f of readdirSync(ui)) for (const m of readFileSync(new URL(f, ui), 'utf8').matchAll(/\bsfx\('(\w+)'/g)) if (!sfxName(m[1])) miss.push(`${f}:${m[1]}`);
   assert.deepEqual(miss, []);
-  const mats = OBJECTS.map(o => sfxKey('chew', { obj: o.id }, 0)); assert.ok(new Set(mats).size >= 5);
+  const mats = OBJECTS.map(o => sfxKey('chew', { obj: o.id }, 0)); assert.ok(new Set(mats).size >= 11, '12 樣物品的材質要分得出來'); // 只有沙發和枕頭都是布
 });
 
 const MOODS = { bark: { loud: 0.65, pitch: 0.5, dur: 0.25 }, whine: { loud: 0.2, pitch: 0.8, dur: 0.3 }, growl: { loud: 0.9, pitch: 0.2, dur: 0.4 }, howl: { loud: 0.7, pitch: 0.5, dur: 0.8 } };
@@ -73,7 +73,7 @@ test('配樂：小節湊滿、不刺耳、音量低、循環處無縫', () => {
   assert.equal(TUNE_NAMES.length, 4); for (const a of Object.keys(TUNE_ALIAS)) assert.ok(TUNE_NAMES.includes(tuneName(a)));
   for (const n of TUNE_NAMES) {
     const t = tune(n), spb = 60 / t.bpm; assert.ok(t.beats * spb > 20, n + ' 太短'); assert.ok(t.notes.every(e => e.at >= 0 && e.at < t.beats));
-    const b = renderTune(n, 2), G = 0.42; assert.ok(peak(b) * G < 0.5, n + ' 尖峰'); const L = loudness(b) + 20 * Math.log10(G); assert.ok(L < -22 && L > -32, `${n} 響度 ${L}`);
+    const b = renderTune(n, 2), G = 0.36; assert.ok(peak(b) * G < 0.5, n + ' 尖峰'); const L = loudness(b) + 20 * Math.log10(G); assert.ok(L < -23 && L > -33, `${n} 響度 ${L}`);
     const seam = Math.round(t.beats * spb * SR), jump = (a, z) => { let m = 0; for (let i = a; i < z; i++) m = Math.max(m, Math.abs(b[i] - b[i - 1])); return m; };
     assert.ok(jump(seam - 2000, seam + 100) <= jump(SR, seam - 2000) * 1.01, n + ' 接縫有爆點');
     const bar = Math.round(4 * spb * SR); let e1 = 0, e2 = 0; for (let i = 0; i < bar; i++) { e1 += b[bar * 2 + i] ** 2; e2 += b[seam - (bar >> 1) + i] ** 2; } assert.ok(e2 > e1 * 0.05, n + ' 接縫有空洞');
@@ -81,4 +81,53 @@ test('配樂：小節湊滿、不刺耳、音量低、循環處無縫', () => {
     let diff = 0, ref = 0; for (let i = SR * 2; i < SR * 6; i++) { diff += (b[i] - b[seam + i]) ** 2; ref += b[i] ** 2; } assert.ok(diff < ref * 0.05, n + ' 第二輪跟第一輪不一樣');
     assert.ok(centroid(b) < 2500, `${n} 太尖 ${centroid(b)}`);
   }
+});
+
+/** 手機小喇叭：300Hz 以下幾乎沒有。連過兩次高通再量響度 */
+const phone = b => { const a = new SVF(300, 0.7), c = new SVF(300, 0.7), o = new Float32Array(b.length); for (let i = 0; i < b.length; i++) o[i] = c.run(a.run(b[i]).hp).hp; return loudness(o); };
+/** 每 10ms 的音量 */
+const envelope = b => { const n = SR / 100 | 0, o = []; for (let i = 0; i + n <= b.length; i += n) { let e = 0; for (let k = 0; k < n; k++) e += b[i + k] ** 2; o.push(Math.sqrt(e / n)); } return o; };
+/** 數「哇」：音量從谷底爬起來幾次 */
+const syllables = b => { const raw = envelope(b), e = raw.map((v, i) => (v + (raw[i - 1] ?? v) + (raw[i + 1] ?? v)) / 3), m = Math.max(...e); let n = 0, low = 0; for (let i = 0, up = false; i < e.length; i++) { if (!up) { low = Math.min(low, e[i]); if (e[i] > low + m * 0.22) { up = true; n++; low = e[i]; } } else { if (e[i] > low) low = e[i]; if (e[i] < low * 0.62) { up = false; low = e[i]; } } } return n; };
+
+test('手機小喇叭（沒有 300Hz 以下）也聽得到重點', () => {
+  const weak = [];
+  for (const n of Object.keys(SFX)) for (const mat of n === 'chew' || n === 'break' ? MATERIALS : ['']) { const d = phone(synthSfx(n, { mat })) - SFX[n][1]; if (d < -5) weak.push(`${n}/${mat} ${d.toFixed(1)}`); }
+  for (const d of DOGS) for (const [k, o] of Object.entries(MOODS)) { const b = synthBark(d.id, { ...o, seed: 2 }), x = phone(b) - loudness(b); if (x < -5) weak.push(`${d.id}/${k} ${x.toFixed(1)}`); }
+  for (const n of TUNE_NAMES) { const b = renderTune(n), x = phone(b) - loudness(b); if (x < -5) weak.push(`${n} ${x.toFixed(1)}`); }
+  assert.deepEqual(weak, []);
+});
+
+test('狗叫是主角：正常說話的叫聲壓過配樂和一般音效；最小聲的嗚咽也不會被配樂蓋掉', () => {
+  const music = Math.max(...TUNE_NAMES.map(n => loudness(renderTune(n)))) + 20 * Math.log10(0.36), ducked = music + 20 * Math.log10(0.4);
+  for (const d of DOGS) {
+    const v = o => loudness(synthBark(d.id, { ...MOODS.bark, seed: 4, ...o }));
+    assert.ok(v({}) > music + 9, `${d.name} ${v({})} vs 配樂 ${music}`); assert.ok(v({ loud: 0.05, pitch: 0.8 }) > ducked + 9, d.name + ' 嗚咽');
+    for (const n of ['chew', 'step', 'wag', 'tick', 'tap', 'notify', 'rub', 'noise', 'level']) assert.ok(v({}) > SFX[n][1] + (n === 'level' ? 0 : 2), `${n} 蓋過 ${d.name}`);
+  }
+});
+
+test('十二種材質：啃和壞掉兩兩聽得出不同；布偶熊越咬越走音', () => {
+  for (const kind of ['chew', 'break']) { const f = MATERIALS.map(mat => features(synthSfx(kind, { mat }))); for (let i = 0; i < f.length; i++) for (let j = i + 1; j < f.length; j++) assert.ok(dist(f[i], f[j]) > 3, `${kind} ${MATERIALS[i]}／${MATERIALS[j]} ${dist(f[i], f[j])}`); }
+  const sq = [0, 1, 2, 3].map(level => features(synthSfx('chew', { obj: 'bear', level }))); for (let i = 1; i < 4; i++) assert.ok(dist(sq[0], sq[i]) > 2.5, `level ${i}`);
+  assert.notEqual(sfxKey('chew', { obj: 'bear', level: 1 }, 0), sfxKey('chew', { obj: 'bear', level: 3 }, 0));
+});
+
+test('主人的哇哇話：音節數對、喊話最大聲、問句尾音上揚', () => {
+  assert.equal(syllables(synthSfx('shout')), 3, '不准咬'); assert.equal(syllables(synthSfx('ownerAsk')), 5, '這是誰咬的');
+  const f0 = (b, from, to) => { let best = 0, f = 0; const s = b.subarray(from * SR | 0, to * SR | 0); for (let lag = SR / 600 | 0; lag < SR / 100; lag++) { let a = 0, e = 0; for (let i = 0; i + lag < s.length; i++) { a += s[i] * s[i + lag]; e += s[i] ** 2 + s[i + lag] ** 2; } const c = 2 * a / e; if (c > best * 1.04) { best = c; f = SR / lag; } } return f; };
+  const q = synthSfx('ownerAsk'), a = f0(q, 0.70, 0.76), z = f0(q, 0.90, 0.95); assert.ok(z > a * 1.2, `尾音 ${a.toFixed(0)} → ${z.toFixed(0)}Hz`);
+  assert.ok(loudness(synthSfx('shout')) > Math.max(...['shoutHeard', 'shoutSafe', 'ownerAsk', 'ownerSigh', 'ownerVerdict'].map(n => loudness(synthSfx(n)))));
+});
+
+test('鼓聲在揭曉前停住：最後 0.4 秒安靜，總長剛好等於 dur', () => {
+  for (const dur of [1.2, 2, 3.4]) { const b = synthSfx('drumroll', { dur }), e = envelope(b), m = Math.max(...e), n = Math.round(dur * 100); assert.ok(Math.abs(b.length / SR - dur) < 0.06); assert.ok(Math.max(...e.slice(n - 24, n)) < m * 0.03, `dur ${dur} 沒停`); assert.ok(Math.max(...e.slice(n - 75, n - 45)) > m * 0.3, `dur ${dur} 太早停`); }
+});
+
+test('尾巴：壓住沒聲音，失控才咻，幅度越大越高越大聲，永遠比狗叫小', () => {
+  const run = amp => { const f = createTail(), out = []; for (let t = 0; t < 3; t += 1 / 60) { const a = f(amp * Math.sin(t * 9), t); if (a) out.push(a); } return out; };
+  assert.equal(run(0.1).length, 0); const mid = run(0.4), big = run(1); assert.ok(mid.length >= 6 && mid.length <= 10 && big.length >= 6, `${mid.length} ${big.length}`); assert.ok(Math.min(...big) > Math.max(...mid));
+  assert.ok(wagOpts(1).rate > wagOpts(0.3).rate * 1.4 && wagOpts(1).vol > wagOpts(0.3).vol);
+  for (const d of DOGS) assert.ok(loudness(synthBark(d.id, { ...MOODS.bark })) > SFX.wag[1] + 20 * Math.log10(wagOpts(1).vol) + 8);
+  const f = createTail(); assert.equal(f(NaN, 0), 0); assert.equal(f(1, 50), 0);
 });

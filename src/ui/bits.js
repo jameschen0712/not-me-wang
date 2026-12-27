@@ -1,20 +1,12 @@
-// 介面自己畫的小零件：伸出去指人的腳、點心、汗、物品縮圖、尾巴晃動紀錄
+// 介面自己畫的小零件：指人的角度、點心、物品縮圖、尾巴晃動紀錄
 import { drawObject } from './deps.js'
 const INK = '#2a2025'
 
-export function drawPaw(ctx, x0, y0, x1, y1, k, color, mark, r) {
-  const x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k, a = Math.atan2(y1 - y0, x1 - x0)
-  const mx = (x0 + x) / 2, my = (y0 + y) / 2 + Math.abs(x - x0) * 0.12
-  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-  const arm = () => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(mx, my, x, y) }
-  arm(); ctx.strokeStyle = INK; ctx.lineWidth = r * 1.9 + 7; ctx.stroke(); arm(); ctx.strokeStyle = color; ctx.lineWidth = r * 1.9; ctx.stroke()
-  ctx.translate(x, y); ctx.rotate(a)
-  ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.lineWidth = 3.5
-  ctx.beginPath(); ctx.ellipse(r * 0.3, 0, r * 1.45, r * 1.2, 0, 0, 7); ctx.fill(); ctx.stroke()
-  ctx.beginPath(); ctx.ellipse(r * 1.75, -r * 0.1, r * 1.0, r * 0.42, 0, 0, 7); ctx.fill(); ctx.stroke()   // 伸出來指人的那根腳趾
-  ctx.fillStyle = mark; ctx.beginPath(); ctx.ellipse(r * 0.55, 0, r * 0.6, r * 0.75, 0, 0, 7); ctx.fill()
-  ctx.lineWidth = 2.5; for (const s of [-0.5, 0.45]) { ctx.beginPath(); ctx.moveTo(r * 0.95, s * r); ctx.lineTo(r * 1.55, s * r * 1.05); ctx.stroke() }
-  ctx.restore()
+// 從 A 狗指向 B：{cx,cy,f} 是臉的中心與大小。指尖停在對方臉的外緣；off＝好幾隻指同一隻時錯開的角度
+export function reach(A, B, off = 0) {
+  const s = B.cx < A.cx - 5 ? -1 : 1, x0 = A.cx + s * A.f * 0.12, y0 = A.cy + A.f * 0.27, hx = B.cx - B.f * 0.04, hy = B.cy + B.f * 0.02
+  const a = Math.atan2(hy - y0, hx - x0) + off, ux = Math.cos(a), uy = Math.sin(a), R = B.f * (uy > 0.5 ? 0.45 : 0.37)
+  return { x0, y0, x1: hx - ux * R, y1: hy - uy * R, side: s < 0 ? 'left' : 'right' }
 }
 // 骨頭餅乾
 export function drawTreat(ctx, x, y, s, rot = -0.4, color = '#e9b45c') {
@@ -23,12 +15,6 @@ export function drawTreat(ctx, x, y, s, rot = -0.4, color = '#e9b45c') {
   const p = () => { ctx.beginPath(); ctx.moveTo(-s * 0.6, -s * 0.24); ctx.lineTo(s * 0.6, -s * 0.24); ctx.arc(s * 0.78, -s * 0.3, s * 0.3, Math.PI * 0.85, Math.PI * 0.35); ctx.arc(s * 0.78, s * 0.3, s * 0.3, -Math.PI * 0.35, -Math.PI * 0.85); ctx.lineTo(-s * 0.6, s * 0.24); ctx.arc(-s * 0.78, s * 0.3, s * 0.3, -Math.PI * 0.15, Math.PI * 1.35); ctx.arc(-s * 0.78, -s * 0.3, s * 0.3, Math.PI * 0.65, Math.PI * 0.15); ctx.closePath() }
   p(); ctx.strokeStyle = INK; ctx.lineWidth = Math.max(2, s * 0.28); ctx.stroke(); ctx.fillStyle = color; ctx.fill()
   ctx.fillStyle = 'rgba(122,74,42,.45)'; for (const q of [-0.35, 0, 0.35]) { ctx.beginPath(); ctx.arc(q * s, 0, s * 0.07, 0, 7); ctx.fill() }
-  ctx.restore()
-}
-export function sweat(ctx, x, y, s, t) {
-  ctx.save(); ctx.fillStyle = '#7fd0f0'; ctx.strokeStyle = INK; ctx.lineWidth = 2
-  for (let i = 0; i < 3; i++) { const k = (t * 1.3 + i * 0.34) % 1, sx = x + (i - 1) * s * 0.42 + (i === 1 ? s * 0.32 : 0), sy = y + k * s * 0.4; ctx.globalAlpha = 1 - k * 0.7; const r = s * 0.075
-    ctx.beginPath(); ctx.moveTo(sx, sy - r * 2); ctx.quadraticCurveTo(sx + r * 1.5, sy + r * 0.4, sx, sy + r); ctx.quadraticCurveTo(sx - r * 1.5, sy + r * 0.4, sx, sy - r * 2); ctx.fill(); ctx.stroke() }
   ctx.restore()
 }
 // 把物品塞進一個方框裡（自動量出圖的大小）

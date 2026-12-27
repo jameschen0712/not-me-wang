@@ -2,15 +2,15 @@
 import { h, btn, canvas, begin, Layer, cls, text, clear, clamp, back, easeOut, sheet, icon, still, css } from './dom.js'
 import { Shell } from './shell.js'
 import { RULES, ROOMS, objById, dogById } from '../data.js'
-import { drawDogFace, drawCatFace } from './deps.js'
+import { drawDogFace, drawCatFace, drawDogArm, drawOwnerHand, drawDogRear, dogRearTail } from './deps.js'
 import { heightWall } from './wall.js'
 import { fatText, label, rr, FONT } from './type.js'
-import { objectIn, badge, drawPaw, wagLine, wagColor } from './bits.js'
+import { objectIn, badge, reach, wagLine, wagColor } from './bits.js'
 import { drawTimeline } from './timeline.js'
 import { paintShot } from './office.js'
 import { recTag } from './scene.js'
 import { Tail } from './tail.js'
-import { sfx } from './sfx.js'
+import { sfx, tailSound } from './sfx.js'
 import { mic } from './mic.js'
 
 const nameOf = (v, id) => id === 'cat' ? '處長' : dogById[v.players.find(p => p.id === id).dog].name
@@ -39,7 +39,7 @@ export class Court extends Shell {
   }
   doSubmit() {
     const v = this.s.view; if (v.phase === 'interrogate' && v.court.asksLeft > 0 && !this.sure) { this.sure = this.app.t; sfx('deny'); return }
-    sfx('stamp'); this.s.send({ t: 'submit' }); this.sure = null
+    sfx('stamp'); if (v.phase === 'verdict') sfx('ownerVerdict'); this.s.send({ t: 'submit' }); this.sure = null
   }
   // ── 狗的面板：左邊壓尾巴、右邊叫 ──
   dogPanel() {
@@ -114,7 +114,7 @@ export class Court extends Shell {
   }
 
   event(e, app) {
-    if (e.e === 'ask') { this.askAt = app.t; this.my = null; this.tail = new Tail(Math.random() * 40); this.heard = {}; sfx('ask'); app.buzz(80) }
+    if (e.e === 'ask') { this.askAt = app.t; this.my = null; this.tail = new Tail(Math.random() * 40); this.heard = {}; sfx('ask'); setTimeout(() => sfx('ownerAsk'), 350); app.buzz(80) }
     else if (e.e === 'reveal') { this.revealAt = app.t; sfx('reveal'); app.shake(16); app.buzz(160) }
     else if (e.e === 'bark') { (this.heard || (this.heard = {}))[e.id] = app.t }
   }
@@ -140,24 +140,25 @@ export class Court extends Shell {
       cls(e.b, 'sel', this.sel === e.o.id); cls(e.b, 'mine', v.mine && v.mine.includes(e.o.id)); cls(e.b, 'given', to && to !== 'cat'); text(e.tag, to ? nameOf(v, to) : verdict ? '沒選' : '')
       const g = begin(e.cv); if (!g) continue; objectIn(g.ctx, e.o.id, e.o.level, g.w / 2, g.h / 2, g.w * 1.02, { fit: g.h * 0.86, t, shake: this.sel === e.o.id ? 0.25 : 0 }); if (who) badge(g.ctx, who === 'cat' ? 'cat' : P(who).dog, g.w - 13, 13, 25, who === v.me.id ? '#ffcf24' : '#fff8ea') }
     if (this.drag) { const g = begin(this.ghost); if (g) objectIn(g.ctx, this.drag.id, this.drag.level, g.w / 2, g.h / 2, g.w * 0.9, { t, shake: 0.4 }) }
-    if (a) { const g = begin(this.askC); if (g) { const { ctx, w, h: H } = g, k = back((t - this.askAt) * 3.2), s = Math.min(H * 1.35, w * 0.25), sz = Math.min(H * 0.62, 74, (w * 0.96 - s) / 6.5), tw = sz * 6.4, x0 = (w - s - tw) / 2; objectIn(ctx, a.objId, c.objects.find(o => o.id === a.objId).level, x0 + s / 2, H / 2, s * 1.02 * k, { fit: H * 0.92 * k, t }); fatText(ctx, '這是誰咬的？', x0 + s + tw / 2, H / 2, sz * Math.min(1, k), { fill: '#ffcf24', drop: '#e23b3b', wobble: 0.8 }) }
+    if (a) { const g = begin(this.askC); if (g) { const { ctx, w, h: H } = g, k = back((t - this.askAt) * 3.2), s = Math.min(H * 1.35, w * 0.25), sz = Math.min(H * 0.62, 74, (w * 0.96 - s) / 6.5), tw = sz * 6.4, x0 = (w - s - tw) / 2; const hx = x0 + s * 0.5, hy = H * 0.3 - (1 - Math.min(1, k)) * H; ctx.save(); ctx.translate(hx, hy); ctx.rotate(Math.sin(t * 3.2) * 0.06); objectIn(ctx, a.objId, c.objects.find(o => o.id === a.objId).level, 0, H * 0.36, s * 0.92, { fit: H * 0.66, t }); ctx.restore(); drawOwnerHand(ctx, hx, hy, H * 1.15, { t, pose: 'hold' }); fatText(ctx, '這是誰咬的？', x0 + s + tw / 2, H / 2, sz * Math.min(1, k), { fill: '#ffcf24', drop: '#e23b3b', wobble: 0.8 }) }
       css(this.askBar, 'transform', `scaleX(${(react ? aLeft / RULES.askReact : 0).toFixed(3)})`) }
 
     // 指認牆
     const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g; this.place(w, H); this.wall.paint(ctx, w, H, t, String(this.rows))
-    for (const s of this.slots) this.suspect(ctx, s, v, c, t, dt, react, reveal)
-    // 伸腳互指：全部一起
-    const rk = (t - this.revealAt) * 3.4
-    if (reveal) c.dogs.forEach((d, i) => { if (!d.point) return; this.paw(ctx, d.id, d.point, back(rk), P, i, c.dogs.filter(q => q.point === d.point).indexOf(d), c.dogs.filter(q => q.point === d.point).length) })
-    else if (react && !this.own) { const me = c.dogs.find(d => d.id === v.me.id), to = this.my || me.point; if (to) this.paw(ctx, me.id, to, 0.94 + Math.sin(t * 8) * 0.03, P, 0, 0, 1) }
+    // 伸腳互指：全部一起。會經過第三隻狗的手先畫在大家後面，才不會蓋住臉
+    const rk = (t - this.revealAt) * 3.4, arms = []
+    if (reveal) c.dogs.forEach(d => { if (!d.point) return; const L = c.dogs.filter(q => q.point === d.point); arms.push(this.arm(d.id, d.point, back(rk), P, (L.indexOf(d) - (L.length - 1) / 2) * 0.34)) })
+    else if (react && !this.own) { const me = c.dogs.find(d => d.id === v.me.id), to = this.my || me.point; if (to) arms.push(this.arm(me.id, to, 0.95 + Math.sin(t * 8) * 0.03, P, 0)) }
+    const draw = q => drawDogArm(ctx, q.dog, q.x0, q.y0, q.x1, q.y1, q.f, clamp(q.k, 0.05, 1.06)); this.hands = Object.fromEntries(arms.map(q => [q.id, q.side]))
+    arms.filter(q => q.far).forEach(draw); for (const s of this.slots) this.suspect(ctx, s, v, c, t, dt, react, reveal); arms.filter(q => !q.far).forEach(draw)
     if (reveal) for (const s of this.slots) { const n = c.dogs.filter(d => d.point === s.id).length; if (n && rk > 1) fatText(ctx, n === 1 ? '1 票' : `${n} 票`, s.cx, s.y + 24, Math.min(30, s.w * 0.17), { fill: '#e23b3b', stroke: '#fff8ea', outer: 0.3, wobble: 0.5 }) }
     if (!this.own) this.barkFrame(t)
     else this.ownerFrame(v, c, a, t, react, reveal, verdict, aLeft)
   }
-  paw(ctx, from, to, k, P, i, idx, n) {
-    const A = this.slots.find(s => s.id === from), B = this.slots.find(s => s.id === to); if (!A || !B) return; const r = clamp(A.f * 0.085, 10, 20), d = dogById[P(from).dog]
-    const x0 = A.cx + (B.cx > A.cx + 5 ? 1 : B.cx < A.cx - 5 ? -1 : 0.4) * A.f * 0.15, y0 = A.cy + A.f * 0.25, ang = Math.atan2(B.cy - y0, B.cx - x0), spread = (idx - (n - 1) / 2) * r * 2.3
-    const gap = B.f * 0.43; drawPaw(ctx, x0, y0, B.cx - Math.cos(ang) * gap - Math.sin(ang) * spread, B.cy + B.f * 0.08 - Math.sin(ang) * gap + Math.cos(ang) * spread, Math.max(0.02, k), d.color, d.mark, r); void i
+  arm(from, to, k, P, off) {
+    const A = this.slots.find(s => s.id === from), B = this.slots.find(s => s.id === to), r = reach(A, B, off)
+    const far = this.slots.some(s => { if (s === A || s === B) return false; const L = Math.hypot(r.x1 - r.x0, r.y1 - r.y0), q = clamp(((s.cx - r.x0) * (r.x1 - r.x0) + (s.cy - r.y0) * (r.y1 - r.y0)) / (L * L)); return Math.hypot(r.x0 + (r.x1 - r.x0) * q - s.cx, r.y0 + (r.y1 - r.y0) * q - s.cy) < s.f * 0.42 })
+    return { ...r, id: from, dog: P(from).dog, f: A.f, k, far: far || r.y1 < r.y0 - Math.abs(r.x1 - r.x0) }
   }
   suspect(ctx, s, v, c, t, dt, react, reveal) {
     const sh = t - (this.full[s.id] ?? -9), dx = sh < 0.5 ? Math.sin(sh * 50) * 8 * (1 - sh * 2) : 0, over = this.over === s.id, target = this.own && (this.sel || this.drag)
@@ -169,12 +170,13 @@ export class Court extends Shell {
     const goal = me ? (react ? this.tail.a : Math.sin(t * 3) * 0.12) : react ? d.tail : Math.sin(t * 3 + s.x) * 0.14; m.a += (goal - m.a) * Math.min(1, dt * 18); m.wild += ((react ? Math.abs(goal) : 0) - m.wild) * Math.min(1, dt * 2.6)
     const [mood, bark] = this.mood(d, v, t), tgt = reveal && d.point ? this.slots.find(q => q.id === d.point) : null
     const hop = bark > 0 && !still() ? -bark * s.f * 0.05 : 0
-    drawDogFace(ctx, p.dog, s.cx + dx, s.cy + hop, s.f, { t: t + s.x, mood, bark, crumbs: d.crumbs, cone: d.cone, tail: m.a, tailAmp: d.cone ? 0 : clamp(m.wild * 1.1, 0.12, 1), look: tgt ? { x: clamp((tgt.cx - s.cx) / 120, -1, 1), y: clamp((tgt.cy - s.cy) / 120, -1, 1) } : mood === 'away' ? { x: 1, y: -0.3 } : { x: 0, y: 0.1 } })
+    drawDogFace(ctx, p.dog, s.cx + dx, s.cy + hop, s.f, { t: t + s.x, mood, bark, crumbs: d.crumbs, cone: d.cone, tail: m.a, tailAmp: d.cone ? 0 : clamp(m.wild * 1.1, 0.12, 1), hide: this.hands[s.id], look: tgt ? { x: clamp((tgt.cx - s.cx) / 120, -1, 1), y: clamp((tgt.cy - s.cy) / 120, -1, 1) } : mood === 'away' ? { x: 1, y: -0.3 } : { x: 0, y: 0.1 } })
     cls(s.st, 'on', react && (d.pointed || (me && this.my)))
     if (bark > 0.05) { const u = this.app.voiceOf(s.id); fatText(ctx, u.pitch > 0.6 ? '嗚～' : u.pitch < 0.4 ? '吼！' : '汪！', s.cx + s.f * 0.4, s.cy - s.f * 0.36, clamp(s.f * (0.12 + u.loud * 0.1), 16, 40), { wobble: 1, fill: '#fff8ea' }) }
     // 每次問話尾巴晃多大
-    if (c.log.length && !(reveal && s.h < 230)) { const cw = Math.min(50, (s.w - 12) / RULES.asks), bw = cw * c.log.length + 6, slim = s.h < 200, bh = slim ? 26 : 44, x = s.cx - bw / 2, y = s.y + s.h - 34 - bh; ctx.fillStyle = 'rgba(255,248,234,.94)'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 2; rr(ctx, x, y, bw, bh, 5); ctx.fill(); ctx.stroke()
-      c.log.forEach((l, i) => { const X = x + 3 + cw * i; slim ? objectIn(ctx, l.objId, 1, X + 9, y + 13, 17, { fit: 17 }) : objectIn(ctx, l.objId, 1, X + cw * 0.5, y + 13, 30, { fit: 19 }); if (d.cone) { ctx.fillStyle = '#2a2025'; ctx.font = `700 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('戴圈', slim ? X + cw * 0.68 : X + cw / 2, y + (slim ? 13 : 33)) } else wagLine(ctx, X + (slim ? 20 : 5), y + (slim ? 13 : 33), cw - (slim ? 24 : 10), 14, l.tails[d.id] || 0) }) }
+    cls(s.b, 'has-log', !!c.log.length)
+    if (c.log.length) { const big = s.w > 230, cw = big ? 48 : s.w < 150 ? 15 : 20, n = c.log.length, bw = cw * n + 6, bh = big ? 44 : 26, x = s.x + s.w - bw - 4, y = s.y + s.h - bh - 3; ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 2; rr(ctx, x, y, bw, bh, 3); ctx.fill(); ctx.stroke()
+      c.log.forEach((l, i) => { const X = x + 3 + cw * i, V = l.tails[d.id] || 0; if (big) objectIn(ctx, l.objId, 1, X + cw / 2, y + 12, 30, { fit: 18 }); if (d.cone) { ctx.fillStyle = '#2a2025'; ctx.fillRect(X + 4, y + bh - 14, cw - 8, 3) } else if (big) wagLine(ctx, X + 2, y + 32, cw - 4, 15, V); else { const q = 4 + Math.min(1, V * 1.3) * (bh - 9); ctx.fillStyle = wagColor(V); ctx.fillRect(X + 3, y + bh - 3 - q, cw - 6, q) } }) }
   }
   talk(v, c, a, t, react, reveal, verdict) {
     const nt = this.note && t - this.note.at < 1.9 ? this.note : null, boss = v.players.find(p => p.id === v.ownerId).name
@@ -198,7 +200,7 @@ export class Court extends Shell {
   lies(v, c, t) {
     const g = begin(this.lie), L = c.log[c.log.length - 1]; if (!g || !L) return; const { ctx, w, h: H } = g, n = c.dogs.length, cw = w / n, k = clamp((t - this.revealAt) * 1.6)
     ctx.fillStyle = '#fff8ea'; ctx.fillRect(0, 0, w, H); ctx.fillStyle = 'rgba(47,125,99,.18)'; for (let y = 10; y < H; y += 12) ctx.fillRect(0, y, w, 1.5)
-    c.dogs.forEach((d, i) => { const x = cw * i, s = Math.min(38, cw * 0.36), V = L.tails[d.id] || 0; if (i) { ctx.fillStyle = '#2a2025'; ctx.fillRect(x - 1, 0, 2, H) } badge(ctx, v.players.find(p => p.id === d.id).dog, x + s / 2 + 6, H * 0.32, s); ctx.fillStyle = d.cone ? '#2a2025' : wagColor(V); ctx.font = `900 ${Math.min(17, cw * 0.17)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(d.cone ? '戴著圈' : V < 0.25 ? '很穩' : V < 0.45 ? '有點晃' : '晃很大', x + s + 11, H * 0.32)
+    c.dogs.forEach((d, i) => { const x = cw * i, s = Math.min(38, cw * 0.36), V = L.tails[d.id] || 0; if (i) { ctx.fillStyle = '#2a2025'; ctx.fillRect(x - 1, 0, 2, H) } badge(ctx, v.players.find(p => p.id === d.id).dog, x + s / 2 + 6, H * 0.32, s); ctx.fillStyle = d.cone ? '#2a2025' : wagColor(V); ctx.font = `900 ${Math.min(17, cw * 0.155)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(d.cone ? '戴著圈' : V < 0.25 ? '很穩' : V < 0.45 ? '有點晃' : '晃很大', x + s + 11, H * 0.32)
       if (!d.cone) { ctx.save(); ctx.beginPath(); ctx.rect(x, 0, cw * k, H); ctx.clip(); wagLine(ctx, x + 8, H * 0.76, cw - 16, H * 0.36, V); ctx.restore() } })
   }
   tailFrame(v, t, dt, react) {
@@ -207,7 +209,7 @@ export class Court extends Shell {
       const m = v.mine || [], sig = m.join(); if (this._m !== sig) { this._m = sig; clear(this.info, h('small', null, '只有狗看得到'), h('b', null, m.length ? `你咬了${m.map(i => objById[i].name).join('、')}` : '你什麼都沒咬，理直氣壯！')) }
       return }
     const f = v.tailForce ?? 1; if (this.kOn && this.tid == null) { this.kv = (this.kv || 0) + ((this.kf || 0) - (this.kv || 0)) * Math.min(1, dt * 14); this.finger = this.kv }
-    this.tail.step(dt, f, this.finger); if (t - this.tailAt > 0.09) { this.tailAt = t; this.s.send({ t: 'tail', v: +this.tail.a.toFixed(2) }) }
+    this.tail.step(dt, f, this.finger); tailSound(f ? this.tail.a : 0); if (t - this.tailAt > 0.09) { this.tailAt = t; this.s.send({ t: 'tail', v: +this.tail.a.toFixed(2) }) }
     const g = begin(this.tc); if (!g) return; drawTailPad(g.ctx, g.w, g.h, this.tail, f, this.finger, dogById[v.players.find(p => p.id === v.me.id).dog], t)
   }
   barkFrame(t) {
@@ -228,24 +230,15 @@ export class Court extends Shell {
     sheet('問話紀錄', h('div', { class: 'log' }, L.map(l => h('section', { class: 'lg' }, h('h3', null, mk('lg-o', (x, w, H) => objectIn(x, l.objId, 2, w / 2, H / 2, w * 0.95)), `${objById[l.objId].name}是誰咬的？`), v.court.dogs.map(d => { const w0 = l.tails[d.id] || 0; return h('div', { class: 'lr' }, mk('lg-h', (x, w, H) => badge(x, v.players.find(p => p.id === d.id).dog, w / 2, H / 2, w * 0.92)), h('b', null, nameOf(v, d.id)), h('span', null, l.points[d.id] ? `指${nameOf(v, l.points[d.id])}` : '沒指人'), mk('lg-w', (x, w, H) => d.cone ? 0 : wagLine(x, 4, H / 2, w - 8, H * 0.8, w0)), h('em', { style: { color: wagColor(w0) } }, d.cone ? '戴圈' : w0 < 0.25 ? '很穩' : w0 < 0.45 ? '有點晃' : '晃很大')) })))), { frame: () => { for (const q of cvs) if (!q.done) { const g = begin(q[0]); if (g) { q[1](g.ctx, g.w, g.h); q.done = true } } } })
   }
 }
-// 壓尾巴：從背後看自己的尾巴，手指左右拖來抵住
+// 壓尾巴：從背後看自己的狗，手指左右拖來抵住
 function drawTailPad(ctx, w, H, T, f, finger, dog, t) {
-  const cx = w / 2, by = H + H * 0.12, len = H * 0.86, max = Math.min(0.98, Math.atan2(w * 0.44, H * 0.7)), wild = Math.abs(T.a)
-  ctx.fillStyle = '#ffe9b8'; ctx.fillRect(0, 0, w, H)
-  const wedge = (a, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(cx, by); ctx.arc(cx, by, len * 1.5, -Math.PI / 2 - max * a, -Math.PI / 2 + max * a); ctx.closePath(); ctx.fill() }
-  ctx.fillStyle = '#f7a48b'; ctx.fillRect(0, 0, w, H); wedge(0.62, '#ffe08a'); wedge(0.26, '#9fd8b8')
-  const ang = T.a * max, sway = T.v * 0.05
-  if (!f) { ctx.fillStyle = '#83c3a8'; ctx.fillRect(0, 0, w, H) }
-  // 屁股
-  ctx.fillStyle = dog.color; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(cx, H + H * 0.16, Math.min(w * 0.3, H * 0.62), H * 0.36, 0, 0, 7); ctx.fill(); ctx.stroke()
-  // 尾巴
-  const bx = cx, y0 = H - H * 0.1, tx = bx + Math.sin(ang) * len * 0.86, ty = y0 - Math.cos(ang) * len * 0.74, mx = bx + Math.sin(ang * 0.45 - sway) * len * 0.46, my = y0 - len * 0.42, th = Math.min(H * 0.2, 34)
-  const pt = q => { const i = 1 - q; return [i * i * bx + 2 * i * q * mx + q * q * tx, i * i * y0 + 2 * i * q * my + q * q * ty] }
-  const blob = (r, col) => { ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (let i = 0; i <= 40; i++) { const [a, b] = pt(i / 40); ctx.beginPath(); ctx.arc(a, b, r * (0.75 + Math.sin((i / 40 * 0.9 + 0.1) * Math.PI) * 0.6) / 2 + (col === '#2a2025' ? 4 : 0), 0, 7); ctx.fillStyle = col; ctx.fill() } }
-  blob(th, '#2a2025'); blob(th, dog.color); const [ex, ey] = pt(0.93); ctx.fillStyle = dog.mark; ctx.beginPath(); ctx.arc(ex, ey, th * 0.36, 0, 7); ctx.fill()
-  if (wild > 0.5) { ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(bx, y0, len * 0.8, -Math.PI / 2 + ang + s * 0.2, -Math.PI / 2 + ang + s * 0.32, s < 0); ctx.stroke() } }
-  if (!f) return void fatText(ctx, '戴著圈，這次不用壓', w / 2, 26, Math.min(20, w * 0.075), {})
-  if (finger != null) { const fx = cx + finger * w * 0.42; ctx.fillStyle = 'rgba(42,32,37,.2)'; ctx.fillRect(fx - 2, 0, 4, H); ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(fx, H * 0.6, 17, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.arc(fx, H * 0.6, 8, 0, 7); ctx.fill() }
-  else { const k = Math.sin(t * 5) * w * 0.14; label(ctx, '左右拖，壓住尾巴', w / 2, 17, Math.min(17, w * 0.07)); ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx + k, H * 0.62, 14, 0, 7); ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1 }
+  const size = H * 0.94, cx = w / 2, cy = H * 0.53, R = dogRearTail(dog.id, cx, cy, size, 0), far = w + H
+  ctx.fillStyle = f ? '#f7a48b' : '#83c3a8'; ctx.fillRect(0, 0, w, H)
+  const wedge = (k, col) => { const a = R.swing * k; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(R.x, R.y); ctx.lineTo(R.x - Math.sin(a) * far, R.y - Math.cos(a) * far); ctx.lineTo(R.x + Math.sin(a) * far, R.y - Math.cos(a) * far); ctx.closePath(); ctx.fill() }
+  if (f) { wedge(0.62, '#ffe08a'); wedge(0.27, '#9fd8b8') }
+  drawDogRear(ctx, dog.id, cx, cy, size, { t, tail: T.a, force: f })
+  if (!f) return void label(ctx, '戴著羞恥圈，這次不用壓', w / 2, 17, Math.min(17, w * 0.065))
+  if (finger != null) { const fx = cx + finger * w * 0.42; ctx.fillStyle = 'rgba(42,32,37,.22)'; ctx.fillRect(fx - 2, 0, 4, H); ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(fx, H * 0.62, 16, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.arc(fx, H * 0.62, 7.5, 0, 7); ctx.fill() }
+  else { label(ctx, '左右拖，壓住尾巴', w / 2, 17, Math.min(17, w * 0.07)); const k = Math.sin(t * 5) * w * 0.16; ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx + k, H * 0.68, 13, 0, 7); ctx.fill(); ctx.stroke() }
 }
-void easeOut; void label; void icon
+void easeOut; void icon

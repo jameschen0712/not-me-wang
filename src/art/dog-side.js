@@ -1,6 +1,6 @@
 // 側面全身：拆家時在房間裡走動的狗。單位：scale=1 時中型犬約 95px 高，(px,py)＝四腳中心的地面點。
-import { SPEC } from './dog-spec.js';
-import { curl } from './dog-face.js';
+import { SPEC, chewColors } from './dog-spec.js';
+import { MOOD, curl, drop, head as frontHead } from './dog-face.js';
 import { INK, TAU, blob, clamp, cloud, curve, deviceScale, dot, hash, inkOpen, layer, lerp, limb, limbOutline, line, oval, pen, shape, trace, union, withPen } from './pen.js';
 
 export function groundShadow(ctx, x, y, rx, ry) {
@@ -8,9 +8,12 @@ export function groundShadow(ctx, x, y, rx, ry) {
   ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fillStyle = 'rgba(70,35,30,.2)'; ctx.fill();
 }
 
+// pose（蓋過 act）：
+//   'busted'   被主人喊到：咬到一半整隻僵住。k 0..1＝慢慢轉頭看鏡頭的進度（不給＝已經轉過來），crumbColor 是嘴裡的贓物
+//   'innocent' 裝沒事：坐好、眼神飄來飄去、吹口哨、冒一滴汗
 export function drawDog(ctx, dogId, px, py, scale, o = {}) {
   if (!SPEC[dogId]) dogId = 'yuan';
-  const S = SPEC[dogId], B = S.side, t = o.t || 0, act = o.act || 'idle', dir = o.dir === -1 ? -1 : 1, bark = clamp(o.bark || 0);
+  const S = SPEC[dogId], B = S.side, t = o.t || 0, inno = o.pose === 'innocent', busted = o.pose === 'busted', act = inno ? 'sit' : busted ? 'busted' : o.act || 'idle', dir = o.dir === -1 ? -1 : 1, bark = clamp(o.bark || 0);
   const seed = dogId.charCodeAt(0);
   ctx.save();
   ctx.translate(px, py);
@@ -19,6 +22,7 @@ export function drawDog(ctx, dogId, px, py, scale, o = {}) {
   const u = deviceScale(ctx);
   withPen({ k: pen.k * kk, lod: u < 1 ? 0.5 : u < 2.2 ? 0.67 : 1 }, () => {
     groundShadow(ctx, 0, 0, B.L * 0.62 + 14, 6 + B.T * 0.08);
+    if (busted) ctx.translate(Math.sin(t * 58) * 0.7, 0); // 僵住，但整隻在抖
     if (dogId === 'chili' && act !== 'sleep') ctx.translate(Math.sin(t * 46) * 0.45, 0);
     const P = pose(dogId, B, act, t + hash(seed) * 3, bark);
     if (act === 'sleep') { sleeping(ctx, dogId, S, B, t, o); return; }
@@ -28,6 +32,7 @@ export function drawDog(ctx, dogId, px, py, scale, o = {}) {
     legs(ctx, dogId, S, B, P, false);
     if (act === 'sit') layer(ctx, 'haunch' + dogId, -B.L * 0.7, -B.T * 1.3 - 10, B.L * 1.3 + 20, B.T * 1.3 + 18, c => haunch(c, dogId, S, B));
     neckAndHead(ctx, dogId, S, B, P, act, t, bark, o);
+    if (inno || busted) { const q = (t * (inno ? 0.55 : 0.9)) % 1; drop(ctx, P.head.x - B.r * 1.15, P.head.y - B.r * 0.7 + q * q * 26, B.r * 0.13 * (1 - q * 0.4), 0.3); }
     if (act === 'bite') debris(ctx, P, t, chewColors(o.crumbColor));
   });
   ctx.restore();
@@ -52,6 +57,12 @@ function pose(id, B, act, t, bark) {
     P.legs = [{ hx: front - 5, x: front + 9, y: 0 }, { hx: back + 5, x: back + 1, y: 0 }, { hx: front, x: front + 17, y: 0 }, { hx: back + 10, x: back + 9, y: 0 }];
     P.head = { x: front + B.hx + 7 + Math.abs(sh) * 1.5, y: top - B.hy + low + T * 0.36 + Math.cos(t * 24) * 1.6, r: 0.3 + sh * 0.3 };
     P.tail = { a: -0.35 + Math.sin(t * 20) * 0.4 };
+  } else if (act === 'busted') {
+    const low = Math.min(leg * 0.5, 16);
+    P.rot = 0.13 + low * 0.003; P.dy = low * 0.32;
+    P.legs = [{ hx: front - 5, x: front + 9, y: 0 }, { hx: back + 5, x: back + 1, y: 0 }, { hx: front, x: front + 17, y: 0 }, { hx: back + 10, x: back + 9, y: 0 }];
+    P.head = { x: front + B.hx + 5, y: top - B.hy + low * 0.5 + T * 0.2, r: 0.12 };
+    P.tail = { a: -0.05 }; // 尾巴直直僵在半空
   } else if (act === 'sit') {
     P.sit = true;
     P.legs = [{ hx: front * 0.42, x: front * 0.5, y: 0 }, null, { hx: front * 0.42 + 6, x: front * 0.5 + 8, y: 0 }, null];
@@ -219,11 +230,22 @@ function neckAndHead(ctx, id, S, B, P, act, t, bark, o) {
     if (id === 'yuan') shape(ctx, oval(nw * 0.7, 10, 5, 5, 2), { fill: '#f3bd3a', w: 2.6 });
     ctx.restore();
   }
+  let bust = 0;
+  if (act === 'busted') {
+    const k = clamp(o.k ?? 1), v = clamp((k - 0.3) / 0.5), turn = v * v * (3 - 2 * v); bust = 1;
+    if (turn > 0.5) { // 轉過來了：正面的臉，嘴裡還咬著
+      const q = r / 50, sq = 0.62 + 0.38 * Math.sin((turn - 0.5) * Math.PI), look = clamp((k - 0.8) * 8);
+      ctx.save(); ctx.translate(H.x - r * 0.1, H.y); ctx.rotate(0.12 * (1 - look) + 0.05); ctx.scale(q * sq, q);
+      withPen({ k: pen.k * 0.62 / q * (0.8 + r / 150) }, () => frontHead(ctx, id, S, MOOD.busted, { t, bark: 0, look: { x: (1 - look) * 0.9, y: 0.1 * look }, mood: 'busted', crumbs: o.crumbs || [], cone: false, amp: 0, seed: id.charCodeAt(0), chew: o.crumbColor }));
+      ctx.restore(); return;
+    }
+    ctx.save(); ctx.translate(H.x, H.y); ctx.scale(0.62 + 0.38 * Math.cos(turn * Math.PI), 1); ctx.translate(-H.x, -H.y);
+  }
   ctx.save(); ctx.translate(H.x, H.y); ctx.rotate(H.r); ctx.scale(r, r);
   if (cone) layer(ctx, 'sconeB', 0.8, -2, 1.3, 4.1, c => sideCone(c, W, true));
   sideEar(ctx, id, S, false, act, t, bark, cone);
   // 下巴（叫或咬時打開）
-  const open = act === 'bite' ? 0.14 + Math.abs(P.shake) * 0.1 : bark;
+  const open = act === 'bite' ? 0.14 + Math.abs(P.shake) * 0.1 : bust ? 0.2 : bark;
   if (open > 0.03) {
     const [mx, my] = F.m, tipx = F.n[0] - 0.08, a = open * 0.85 * (S.bark > 1 ? 1.2 : 1);
     const jx = mx + Math.cos(a) * (tipx - mx), jy = my + 0.12 + Math.sin(a) * (tipx - mx);
@@ -239,13 +261,14 @@ function neckAndHead(ctx, id, S, B, P, act, t, bark, o) {
   });
   if (open > 0.03) { shape(ctx, [[F.n[0] - 0.34, F.n[1] + 0.34, 1], [F.n[0] - 0.26, F.n[1] + 0.58, 1], [F.n[0] - 0.14, F.n[1] + 0.32, 1]], { fill: '#fffdf4', w: 0.08 }); }
   if (id === 'yuan') { const q = act === 'walk' ? Math.sin(t * 20) * 0.05 : 0; line(ctx, [[-0.12, -0.9], [-0.2, -1.18], [-0.02, -1.38], [0.2 + q, -1.28], [0.16 + q, -1.12]], 0.2, INK, 1, 0.4); }
-  sideFeatures(ctx, id, S, F, act, t, bark, open, chewColors(o.crumbColor)[0]);
+  sideFeatures(ctx, id, S, F, act, t, bark, open, chewColors(o.crumbColor)[0], o.pose === 'innocent');
   sideEar(ctx, id, S, true, act, t, bark, cone);
   sideCrumbs(ctx, o.crumbs, F, S);
   if (cone) layer(ctx, 'sconeF', -1, -2, 2.8, 4.1, c => sideCone(c, W, false));
   if (act === 'sit') whistle(ctx, F, t, S);
   if (bark > 0.35) for (let i = -1; i <= 1; i++) { const a = i * 0.42 + 0.2, R = 1.95 + Math.sin(t * 40 + i) * 0.06; line(ctx, [[0.2 + Math.cos(a) * R, 0.1 + Math.sin(a) * R], [0.2 + Math.cos(a) * (R + 0.4 * bark), 0.1 + Math.sin(a) * (R + 0.4 * bark)]], 0.17); }
   ctx.restore();
+  if (bust) ctx.restore();
 }
 function sidePaint(c, id, S) {
   blob(c, [[1.5, 0.5], [0.6, 0.52], [-0.2, 0.62], [-1, 0.3], [-1, 1.4], [1.5, 1.2]], S.shade);
@@ -255,18 +278,19 @@ function sidePaint(c, id, S) {
   if (id === 'sugar') { blob(c, [[1.9, 0.26], [1.2, 0.14], [0.6, 0.12], [0.1, 0.24], [-0.1, 0.6], [0.2, 1], [1.8, 0.8]], S.mark); blob(c, [[-0.5, -0.66], [0.1, -0.78], [0, -0.62], [-0.5, -0.46]], '#6d6368'); }
   if (id === 'dou') blob(c, [[0.7, -0.3], [0.5, 0.2], [0.1, 0.8], [2, 0.8], [2, -0.2]], S.muzzle);
 }
-function sideFeatures(ctx, id, S, F, act, t, bark, open, chew) {
-  const L = S.cool ? '#171013' : INK, r = F.r, bite = act === 'bite', sit = act === 'sit';
-  const blinkT = (t * 0.3 + hash(id.length * 3 + id.charCodeAt(1))) % 1, blink = !bite && !bark && !sit && blinkT > 0.96;
+function sideFeatures(ctx, id, S, F, act, t, bark, open, chew, inno) {
+  const L = S.cool ? '#171013' : INK, r = F.r, bust = act === 'busted', bite = act === 'bite', sit = act === 'sit';
+  const wx = inno ? clamp(Math.sin(t * 1.1) * 1.6, -1, 1) : -1, wy = inno ? Math.sin(t * 1.7) * 0.7 - 0.2 : -0.25; // 裝沒事時眼神到處飄，就是不看你
+  const blinkT = (t * 0.3 + hash(id.length * 3 + id.charCodeAt(1))) % 1, blink = !bite && !bust && !bark && !sit && blinkT > 0.96;
   for (const far of [true, false]) {
-    const [x, y] = far ? F.f : F.e, rr = far ? r * 0.8 : r, rx = far ? rr * 0.72 : rr * 0.92;
+    const [x, y] = far ? F.f : F.e, rr = (far ? r * 0.8 : r) * (bust ? 1.32 : 1), rx = far ? rr * 0.72 : rr * 0.92;
     if ((bite && !S.cool) || (bark > 0.5 && !S.cool)) line(ctx, [[x - rx, y - rr * 0.5], [x + rx * 0.8, y + rr * 0.1, 1], [x - rx, y + rr * 0.65]], 0.17, L, 0.6, 0.6);
     else if (blink) line(ctx, [[x - rx, y], [x, y + rr * 0.3], [x + rx, y]], 0.15, L, 0.6, 0.6);
     else {
       shape(ctx, oval(x, y, rx, rr, far ? 2 : 3, 0.03), { fill: '#fffef9', w: 0.125 });
-      const pr = rr * (id === 'chili' ? 0.58 : 0.56), lx = sit ? -0.9 : 0.35, ly = sit ? -0.25 : 0.05, px = x + lx * (rx - pr * 0.9), py = y + ly * (rr - pr);
+      const pr = rr * (bust ? 0.24 : id === 'chili' ? 0.58 : 0.56), lx = sit ? wx * 0.9 : bust ? 0.2 : 0.35, ly = sit ? wy : 0.05, px = x + lx * (rx - pr * 0.9), py = y + ly * (rr - pr);
       dot(ctx, px, py, pr * 0.88, S.iris2 ? (far ? S.iris2 : S.iris) : '#1c1316', pr); if (S.iris2) dot(ctx, px, py, pr * 0.5, '#1c1316'); dot(ctx, px - pr * 0.3, py - pr * 0.4, pr * 0.28, '#fff');
-      if (S.cool || S.lash || S.wrong) { const k = S.cool ? 0.42 : 0.2; blob(ctx, [[x - rx * 1.05, y - rr * (1 - 2 * k)], [x - rx * 0.8, y - rr * 0.95], [x, y - rr * 1.1], [x + rx * 0.8, y - rr * 0.95], [x + rx * 1.05, y - rr * (1 - 2 * k)]], S.lid); line(ctx, [[x - rx * 1.1, y - rr * (1 - 2 * k)], [x + rx * 1.1, y - rr * (1 - 2 * k)]], 0.13, L, 0.8, 0.8); }
+      if (!bust && (S.cool || S.lash || S.wrong)) { const k = S.cool ? 0.42 : 0.2; blob(ctx, [[x - rx * 1.05, y - rr * (1 - 2 * k)], [x - rx * 0.8, y - rr * 0.95], [x, y - rr * 1.1], [x + rx * 0.8, y - rr * 0.95], [x + rx * 1.05, y - rr * (1 - 2 * k)]], S.lid); line(ctx, [[x - rx * 1.1, y - rr * (1 - 2 * k)], [x + rx * 1.1, y - rr * (1 - 2 * k)]], 0.13, L, 0.8, 0.8); }
       if (S.lash) line(ctx, [[x - rx * 0.9, y - rr * 0.6], [x - rx * 1.6, y - rr * 1.2]], 0.1, L, 1, 0.3);
     }
     // 眉
@@ -280,7 +304,7 @@ function sideFeatures(ctx, id, S, F, act, t, bark, open, chew) {
   const [nx, ny] = F.n, [mx, my] = F.m, q = id === 'chili' ? 0.7 : 1;
   shape(ctx, oval(nx, ny, 0.2 * q, 0.165 * q, 3, 0.06), { fill: S.nose, w: 0.07 }); dot(ctx, nx - 0.04, ny - 0.06, 0.05 * q, '#8d7f86');
   if (open <= 0.03 && !sit) { line(ctx, [[nx - 0.02, ny + 0.16], [nx - 0.12, ny + 0.36], [lerp(nx, mx, 0.5), Math.max(ny + 0.42, my + 0.02)], [mx, my + (id === 'yuan' ? 0.1 : 0.02)], [mx - 0.08, my + (id === 'yuan' ? 0.24 : -0.08)]], 0.125, L); if (S.blep) { shape(ctx, [[nx - 0.36, ny + 0.36], [nx - 0.4, ny + 0.62], [nx - 0.24, ny + 0.72], [nx - 0.12, ny + 0.56], [nx - 0.14, ny + 0.34]], { fill: '#f08a8c', w: 0.1 }); } }
-  if (bite) { // 咬緊牙，嘴裡叼著碎料
+  if (bite || bust) { // 咬緊牙，嘴裡叼著碎料
     shape(ctx, [[nx - 0.16, ny + 0.34], [nx + 0.2, ny + 0.22], [nx + 0.5, ny + 0.4], [nx + 0.42, ny + 0.74], [nx + 0.1, ny + 0.66]], { fill: chew, w: 0.12 });
     line(ctx, [[nx + 0.12, ny + 0.4], [nx + 0.34, ny + 0.5]], 0.07, 'rgba(60,40,40,.4)');
   }
@@ -306,9 +330,6 @@ function sideCone(ctx, W, back) {
   line(ctx, [[-0.42, -0.1], [X - 0.36, -0.7]], 0.07, '#8ba6af'); line(ctx, [[-0.44, 0.9], [X - 0.34, 0.92]], 0.07, '#8ba6af');
   ctx.save(); ctx.translate(0.5, 0.98); ctx.rotate(0.3); for (const r of [0.6, -0.6]) { ctx.save(); ctx.rotate(r); shape(ctx, [[-0.3, -0.09, 1], [0.3, -0.1, 1], [0.32, 0.09, 1], [-0.28, 0.1, 1]], { fill: '#f3bd8a', w: 0.08, n: 2 }); ctx.restore(); } ctx.restore();
 }
-// crumbColor：色碼、色碼陣列，或直接給物品 id（'sofa' 等）
-const CHEW = { sofa: ['#fffdf6', '#fffdf6', '#d9573f'], slipper: ['#4f9aa8', '#e9c48f', '#38798a'], cake: ['#c07f60', '#fff3dc', '#985a42'], plant: ['#6aa957', '#7b4a2a', '#4a8646'], paper: ['#fffdf6', '#fffdf6', '#e6ded6'], pillow: ['#fffdf6', '#f2b6c4', '#fffdf6'] };
-const chewColors = c => (Array.isArray(c) && c.length ? c : CHEW[c] || (c ? [c] : ['#fff3dc', '#fff3dc', '#e8b98a']));
 function debris(ctx, P, t, cols) {
   const x = P.head.x + 40, y = P.head.y + 22;
   for (let i = 0; i < 6; i++) {

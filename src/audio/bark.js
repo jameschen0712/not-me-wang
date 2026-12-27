@@ -9,7 +9,7 @@ const A = [820, 1450, 2700], O = [520, 900, 2400], U = [330, 720, 2200], M = [26
  * 一口氣的聲音。所有曲線都吃 u=0..1。
  * f 音高(Hz)、amp 音量、mouth [嘴型a, 嘴型b, 混合曲線]、breath 氣音、sub 週期倍增（粗啞）、rough 每圈亂度、drive 破音、bright 亮度
  */
-function throat(r, sec, p) {
+export function throat(r, sec, p) {
   const o = make(sec), fs = [new SVF(), new SVF(), new SVF()], tilt = new SVF(), [ma, mb, mt] = p.mouth;
   const size = p.size, q = p.q || 5; let ph = r(), cyc = 1, alt = 1, jit = 0, f = 200, amp = 0, br = 0, dirt = 0, sub = 0;
   for (let i = 0; i < o.length; i++) {
@@ -153,5 +153,5 @@ export function synthBark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, seed = 1 
   for (let i = SR * 0.031 | 0; i < out.length; i++) out[i] += out[i - (SR * 0.031 | 0)] * 0.10;
   const dc = new SVF(45, 0.7); for (let i = 0; i < out.length; i++) out[i] = dc.run(out[i]).hp; // 去直流
   fade(out, 0.001, 0.05);
-  return level(out, lerp(-27, -12.5, loud ** 0.8) + (dog.id === 'chili' ? 1.5 : 0));
+  return level(out, lerp(-22, -11.5, loud ** 0.8) + (dog.id === 'chili' ? 1.5 : 0));
 }

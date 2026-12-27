@@ -1,6 +1,6 @@
 // 房間場景：狗端的家、主人的直播、照片、真相影片，都用同一套畫法
 import { drawRoom, floorPos, drawObject, drawDog, drawCat } from './deps.js'
-import { OBJECTS, dogById, objById, ROOMS } from '../data.js'
+import { dogById, objById, ROOMS } from '../data.js'
 import { Layer, clamp, lerp } from './dom.js'
 import { label, FONT } from './type.js'
 
@@ -23,11 +23,11 @@ export function paintRoom(ctx, i, X, Y, W, H, e, t, o = {}) {
   for (const d of e.dogs || []) list.push({ y: d.y, f: () => {
     const p = floorPos(i, d.x, d.y, W, H); d._p = p
     if (d.me) { ctx.save(); ctx.fillStyle = 'rgba(255,207,36,.55)'; ctx.strokeStyle = '#ffcf24'; ctx.lineWidth = 3; const r = 26 * p.scale * (1 + Math.sin(t * 5) * 0.05); ctx.beginPath(); ctx.ellipse(p.px, p.py, r * 1.35, r * 0.46, 0, 0, 7); ctx.fill(); ctx.stroke(); ctx.restore() }
-    drawDog(ctx, d.dog, p.px, p.py, p.scale, { t: t + (d.dog.length * 0.37), act: d.act, dir: d.dir, crumbs: d.crumbs, cone: d.cone, bark: d.bark || 0 })
+    drawDog(ctx, d.dog, p.px, p.py, p.scale, { t: t + (d.dog.length * 0.37), act: d.act, dir: d.dir, crumbs: d.crumbs, cone: d.cone, bark: d.bark || 0, pose: d.pose || undefined, crumbColor: d.act === 'bite' || d.pose === 'busted' ? nearest(e.objects, i, d) : null })
   } })
   list.sort((a, b) => a.y - b.y).forEach(q => q.f())
   if (o.names) for (const d of e.dogs || []) { if (!d._p || d.anon) continue
-    const s = d.me ? 14 : 12, y = d._p.py - dogTop(d.dog, d.act) * d._p.scale - 13
+    const s = clamp(W / 27, 12, 18) + (d.me ? 2 : 0), y = d._p.py - dogTop(d.dog, d.act) * d._p.scale - 13
     label(ctx, d.me ? '你' : dogById[d.dog].name, clamp(d._p.px, 26, W - 26), Math.max(12, y), s, d.me ? { bg: '#ffcf24', fg: '#2a2025', line: '#2a2025' } : { bg: 'rgba(42,32,37,.78)' }) }
   o.over && o.over(ctx, W, H)
   ctx.restore()
@@ -65,5 +65,5 @@ export function recTag(ctx, w, h, t, text, live) {
   ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 4; ctx.lineJoin = 'round'
   const x = live ? 34 : 14; ctx.strokeText(text, x, 12); ctx.fillText(text, x, 12); ctx.restore()
 }
+function nearest(objects, room, d) { let b = null, k = 1e9; for (const o of objects || []) { const q = objById[o.id]; if (q.room !== room) continue; const s = Math.hypot(q.x - d.x, q.y - d.y); if (s < k) { k = s; b = o.id } } return b }
 export const roomName = i => ROOMS[i].name
-export const allObjects = () => OBJECTS

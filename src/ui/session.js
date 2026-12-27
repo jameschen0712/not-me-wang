@@ -13,7 +13,7 @@ class Base {
   on(cb) { this.cb = cb }
   emit(name, ...a) { this.cb[name] && this.cb[name](...a) }
   // 收到新畫面
-  take(view, events) { this.view = view; if (view.truth) this.lastTruth = view.truth; this.viewAt = performance.now(); this.emit('view', view); if (events && events.length) for (const e of events) this.emit('event', e) }
+  take(view, events) { this.view = view; if (view.truth) this.lastTruth = view.truth; if (view.court) { this.lastCourt = view.court; this.lastTruth = null } else if (view.phase === 'leave') this.lastCourt = this.lastTruth = null; this.viewAt = performance.now(); this.emit('view', view); if (events && events.length) for (const e of events) this.emit('event', e) }
   // 兩次更新之間，倒數照樣往下走
   left() { return this.view ? Math.max(0, (this.view.left ?? 0) - Math.min(1.5, (performance.now() - this.viewAt) / 1000) * (this.speed || 1)) : 0 }
   player(id) { return this.lobby && this.lobby.players.find(p => p.id === id) }
@@ -98,7 +98,8 @@ export class HostSession extends Base {
     const L = this.lobby
     L.players = L.players.filter(p => p.bot || p.on); L.players.forEach(p => { p.wait = false; if (!p.dog) p.dog = this.freeDog() })
     if (L.players.length < RULES.minPlayers) return this.sync()
-    if (!L.players.some(p => p.id === firstOwner)) firstOwner = undefined
+    // 試玩的第一局讓電腦當主人；多人的第一場隨機抽
+    if (!L.players.some(p => p.id === firstOwner)) { const c = L.solo ? L.players.filter(p => p.bot) : L.players; firstOwner = (c.length ? c : L.players)[Math.floor(Math.random() * (c.length || L.players.length))].id }
     this.stopLoop && this.stopLoop()
     this.game = new Game({ mode: L.mode, seed: seed ?? Math.floor(Math.random() * 2 ** 31), players: L.players.map(p => ({ id: p.id, name: p.name, dog: p.dog, bot: p.bot, mic: p.mic })), firstOwner })
     L.playing = true; this.sent = {}; this.sync(); this.emit('start')

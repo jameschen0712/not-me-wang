@@ -44,3 +44,8 @@ export const SPEC = {
     side: { L: 48, leg: 30, T: 27, chest: 3, tuck: 5, lw: 4, r: 27, hx: 11, hy: 22, speed: 12 },
   },
 };
+
+// crumbColor：色碼、色碼陣列，或直接給物品 id（'sofa' 等）
+const CHEW = { sofa: ['#fffdf6', '#fffdf6', '#d9573f'], slipper: ['#4f9aa8', '#e9c48f', '#38798a'], cake: ['#c07f60', '#fff3dc', '#985a42'], plant: ['#6aa957', '#7b4a2a', '#4a8646'], paper: ['#fffdf6', '#fffdf6', '#e6ded6'], pillow: ['#fffdf6', '#f2b6c4', '#fffdf6'],
+  beanbag: ['#fffdf6', '#fffdf6', '#9cc23c'], chair: ['#e9c48f', '#e9c48f', '#4f86d8'], trash: ['#fff8e8', '#f3cf3c', '#d9573f'], flour: ['#fffdf6', '#fffdf6', '#fffdf6'], shoe: ['#9c4a24', '#e9c48f', '#6d3017'], bear: ['#fffdf6', '#dda04a', '#fffdf6'] };
+export const chewColors = c => (Array.isArray(c) && c.length ? c : CHEW[c] || (c ? [c] : ['#fff3dc', '#fff3dc', '#e8b98a']));

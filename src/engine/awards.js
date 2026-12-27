@@ -1,53 +1,78 @@
-// 整場結束的 3 個頭銜：全部依真實統計挑，why 用一句白話交代根據。
+// 整場結束的 3 個頭銜：全部依真實統計，why 一句白話、帶具體數字。
+// 每個頭銜先找出「這項全場第一」的人，再看他領先多少、這頭銜多稀罕，加一點亂數，讓連玩幾場不會老是同三個。
+import { objById } from '../data.js';
+
 export function newStats() {
   return {
-    bites: 0, levels: 0,          // 咬壞幾件、總共幾級
-    dogRounds: 0, cleanRounds: 0, // 當狗幾局、其中一口都沒咬的局數
-    escaped: 0, kept: 0,          // 有咬卻沒被抓的局數、因此留住的點心
+    bites: 0, levels: 0, wrecks: 0, nibbles: 0, fav: {}, // 咬壞幾件、共幾級、咬到 3 級幾件、只咬 1 級幾件、各樣咬過幾次
+    cleanRounds: 0,               // 當狗卻一口都沒咬的局數
+    escaped: 0, kept: 0, best: 0, // 有咬卻沒被抓的局數、因此留住的點心、單局最多留住幾塊
     caught: 0, lost: 0,           // 被抓的局數、被沒收的點心
-    framed: 0,                    // 被栽贓：不是牠咬的卻判給牠，幾件
-    snitch: 0, lies: 0,           // 指了真兇、指了無辜的（狗或貓），各幾次
+    framed: 0, pointedAt: 0,      // 不是牠咬的卻判給牠幾件、被別的狗指幾次
+    snitch: 0, lies: 0, blameCat: 0, // 指出真兇、指錯人、明明是狗做的卻推給貓，各幾次
     guiltyTail: 0, guiltyAsks: 0, // 被問到自己做的事時，尾巴平均晃多大
-    rubs: 0, barks: 0, onCam: 0,  // 蹭給別人幾次、叫幾聲、被監視器拍到正在咬
-    ownHits: 0, ownItems: 0, ownBlank: 0, // 當主人：判中幾件狗做的、共幾件狗做的、完全沒抓到
+    rubs: 0, gotRub: 0, taken: 0, // 蹭給別人、被別人蹭、想咬的被搶走，各幾次
+    barks: 0, loud: 0, walk: 0,   // 叫幾聲、音量加總、左右走的距離（一間房寬 100）
+    onCam: 0, sat: 0, heard: 0,   // 被監視器拍到正在咬、紅燈一亮就坐好、喊「不准咬」還沒停嘴，各幾次
+    ownHits: 0, ownItems: 0, ownBlank: 0, ownCat: 0, // 當主人：判中、狗咬的件數、完全沒抓到、把狗做的算給貓
   };
 }
 
-const top = (ps, f) => {
-  let best = null;
-  for (const p of ps) { const v = f(p.stats); if (v !== null && v > 0 && (!best || v > best.v)) best = { p, v }; }
-  return best;
-};
+const tail = s => s.guiltyTail / s.guiltyAsks;
+const favOf = s => Object.entries(s.fav).sort((a, b) => b[1] - a[1])[0];
 
-export function pickAwards(players) {
+// [頭銜, 稀罕程度, 比大小用的數值（0 或 null＝不夠格）, 說明]
+export const TITLES = [
+  ['最會裝無辜', 1.0, s => s.escaped >= 2 ? s.kept : 0, s => `咬了 ${s.escaped} 局都沒人發現，默默吞下 ${s.kept} 塊點心`],
+  ['一夜致富', 1.0, s => s.best >= 4 ? s.best : 0, s => `單單一局就偷渡 ${s.best} 塊點心，嘴角還沒擦`],
+  ['告密王', 1.1, s => s.snitch >= 2 ? s.snitch : 0, s => `主人才剛問完，牠就把真兇供出來，前後 ${s.snitch} 次`],
+  ['尾巴最誠實', 1.05, s => s.guiltyAsks && tail(s) > 0.42 ? tail(s) : 0, s => `嘴巴說沒有，尾巴晃到 ${Math.round(tail(s) * 100)}%，全招了`],
+  ['金獎影帝', 1.5, s => s.guiltyAsks && tail(s) < 0.3 ? 1 - tail(s) : 0, s => `明明就是牠咬的，尾巴只晃 ${Math.round(tail(s) * 100)}%，鎮定得可怕`],
+  ['被冤枉最多次', 1.1, s => s.framed >= 2 ? s.framed : 0, s => `有 ${s.framed} 件真的不是牠，主人說「就是你」`],
+  ['眾矢之的', 1.0, s => s.pointedAt >= 4 ? s.pointedAt : 0, s => `一有事大家就指牠，前後被指了 ${s.pointedAt} 次`],
+  ['處長的仇人', 1.2, s => s.blameCat >= 2 ? s.blameCat : 0, s => `狗做的事推給貓 ${s.blameCat} 次，處長記住牠了`],
+  ['嘴巴最硬', 0.9, s => s.lies >= 3 ? s.lies : 0, s => `指錯人 ${s.lies} 次，每次都說得很肯定`],
+  ['最貪心', 0.9, s => s.bites >= 3 ? s.levels : 0, s => `咬壞 ${s.bites} 件，下巴應該很痠`],
+  ['拆到只剩渣', 1.1, s => s.wrecks >= 2 ? s.wrecks : 0, s => `有 ${s.wrecks} 件被牠咬到認不出原本是什麼`],
+  ['淺嚐就好', 1.2, s => s.nibbles >= 2 && !s.wrecks ? s.nibbles : 0, s => `${s.nibbles} 件都只咬一口就走，說是在減肥`],
+  ['專情的狗', 1.1, s => { const f = favOf(s); return f && f[1] >= 2 ? f[1] : 0; }, s => { const [id, n] = favOf(s); return `前後咬了 ${n} 次${objById[id].name}，是真愛`; }],
+  ['栽贓高手', 0.9, s => s.rubs >= 4 ? s.rubs : 0, s => `碎屑蹭給別人 ${s.rubs} 次，還順便說了聲借過`],
+  ['會走路的黏毛滾輪', 0.8, s => s.gotRub >= 4 ? s.gotRub : 0, s => `被別人蹭了 ${s.gotRub} 次碎屑，走到哪黏到哪`],
+  ['慢半拍', 1.1, s => s.taken >= 2 ? s.taken : 0, s => `想咬的東西被搶走 ${s.taken} 次，只能舔舔嘴`],
+  ['鏡頭最愛的狗', 0.95, s => s.onCam, s => `嘴裡還咬著就被監視器拍到 ${s.onCam} 次，角度很好`],
+  ['坐得最端正', 1.2, s => s.sat >= 2 ? s.sat : 0, s => `紅燈一亮馬上坐好，${s.sat} 次都像得過獎的乖狗`],
+  ['嘴巴停不下來', 1.0, s => s.heard >= 2 ? s.heard : 0, s => `主人都喊「不准咬」了，還被聽到嚼了 ${s.heard} 次`],
+  ['半夜跑酷', 0.8, s => s.walk >= 1500 ? s.walk : 0, s => `來回跑了 ${Math.round(s.walk / 100)} 間房的距離，樓下鄰居都知道`],
+  ['名偵探', 1.2, s => s.ownHits >= 2 && s.ownHits / s.ownItems >= 0.6 ? s.ownHits / s.ownItems : 0, s => `當主人時狗咬了 ${s.ownItems} 件，牠判中 ${s.ownHits} 件`],
+  ['最好騙的主人', 1.2, s => s.ownBlank ? s.ownItems : 0, s => `家裡被狗咬壞 ${s.ownItems} 件，牠一件都沒判中`],
+  ['處長的黑粉', 1.3, s => s.ownCat >= 2 ? s.ownCat : 0, s => `當主人時，把狗做的 ${s.ownCat} 件算到處長頭上`],
+  ['點心搬運工', 1.0, s => s.caught >= 2 ? s.lost : 0, s => `辛苦咬來 ${s.lost} 塊點心，全部幫主人搬回去`],
+  ['社區廣播電台', 0.7, s => s.barks >= 10 ? s.barks : 0, s => `整場叫了 ${s.barks} 聲，里長要來關心了`],
+  ['真的沒做', 0.85, s => s.cleanRounds, s => `有 ${s.cleanRounds} 局一口都沒咬，講了也沒人信`],
+];
+
+export function pickAwards(players, rng) {
   const c = [];
-  const add = (title, f, weight, why) => { const b = top(players, f); if (b) c.push({ id: b.p.id, title, why: why(b.p.stats), w: weight(b.p.stats) }); };
-
-  add('最會裝無辜', s => s.escaped && s.kept, s => 2 + s.kept * 0.5 + s.escaped, s => `有 ${s.escaped} 局明明咬了東西卻全身而退，吞下 ${s.kept} 塊點心`);
-  add('告密王', s => s.snitch, s => 1.5 + s.snitch * 1.5, s => `主人一問，就指出真兇 ${s.snitch} 次`);
-  add('尾巴最誠實', s => s.guiltyAsks ? s.guiltyTail / s.guiltyAsks - 0.3 : null, s => 2 + 6 * (s.guiltyTail / s.guiltyAsks), s => `被問到自己咬的東西時，尾巴平均晃到 ${Math.round(s.guiltyTail / s.guiltyAsks * 100)}%`);
-  add('被冤枉最多次', s => s.framed, s => 1.5 + s.framed * 1.3, s => `有 ${s.framed} 件不是牠做的，主人卻算在牠頭上`);
-  add('最貪心', s => s.levels, s => 1 + s.levels * 0.3, s => `整場咬壞 ${s.bites} 件，加起來 ${s.levels} 塊點心的份量`);
-  add('栽贓高手', s => s.rubs >= 2 ? s.rubs : null, s => 1 + s.rubs * 0.8, s => `把身上的碎屑蹭給別人 ${s.rubs} 次`);
-  add('嘴巴最硬', s => s.lies >= 2 ? s.lies : null, s => 0.8 + s.lies * 0.7, s => `被問話時指錯人 ${s.lies} 次，臉都不紅`);
-  add('鏡頭最愛的狗', s => s.onCam, s => 3 + s.onCam * 2, s => `正在咬的時候被監視器拍到 ${s.onCam} 次`);
-  add('名偵探', s => s.ownHits >= 2 ? s.ownHits / s.ownItems : null, s => 1.5 + s.ownHits * 0.9, s => `當主人那局，狗咬的 ${s.ownItems} 件裡判中 ${s.ownHits} 件`);
-  add('最好騙的主人', s => s.ownBlank && s.ownItems, s => 2.5 + s.ownItems * 0.5, s => `狗咬壞了 ${s.ownItems} 件，牠當主人一件都沒判中`);
-  add('點心搬運工', s => s.lost, s => 1 + s.lost * 0.4, s => `辛苦咬來的 ${s.lost} 塊點心，全部被主人收走`);
-  add('最愛講話', s => s.barks, s => 0.3 + s.barks * 0.05, s => `整場叫了 ${s.barks} 聲`);
-  add('真的沒做', s => s.cleanRounds, s => 1.2 + s.cleanRounds, s => `有 ${s.cleanRounds} 局當狗，真的一口都沒咬`);
+  for (const [title, rare, value, why] of TITLES) {
+    const vs = players.map(p => Number(value(p.stats)) || 0), best = Math.max(...vs);
+    if (best <= 0) continue;
+    const tied = players.filter((_, i) => vs[i] === best), p = tied.length > 1 ? rng.pick(tied) : tied[0];
+    const mean = (vs.reduce((a, b) => a + b, 0) - best) / Math.max(1, players.length - 1);
+    const lead = Math.min(1, (best - mean) / best);          // 0＝大家都一樣，1＝只有牠有
+    c.push({ id: p.id, title, why: why(p.stats), w: rare * (0.6 + 0.5 * lead) + rng.range(0, 0.9) });
+  }
   c.sort((a, b) => b.w - a.w);
 
-  // 先讓三個獎分給不同人，不夠再重複
+  // 三個獎盡量分給不同人，不夠再重複
   const out = [];
   for (const a of c) if (out.length < 3 && !out.some(o => o.id === a.id)) out.push(a);
   for (const a of c) if (out.length < 3 && !out.includes(a)) out.push(a);
   // 保底：整場什麼都沒發生也湊得出三個
   const quiet = players.slice().sort((a, b) => a.stats.barks - b.stats.barks);
   const spare = [
-    p => ({ id: p.id, title: '最安靜', why: `整場只叫了 ${p.stats.barks} 聲` }),
-    p => ({ id: p.id, title: '最乖', why: `整場只咬壞 ${p.stats.bites} 件` }),
-    p => ({ id: p.id, title: '最佳室友', why: `碎屑只蹭給別人 ${p.stats.rubs} 次` }),
+    p => ({ id: p.id, title: '省話一哥', why: `整場只叫了 ${p.stats.barks} 聲，惜字如金` }),
+    p => ({ id: p.id, title: '最乖', why: `整場只咬壞 ${p.stats.bites} 件，主人感動到想哭` }),
+    p => ({ id: p.id, title: '最佳室友', why: `碎屑只蹭給別人 ${p.stats.rubs} 次，很有禮貌` }),
   ];
   for (let i = 0; out.length < 3; i++) out.push(spare[i](quiet[i % quiet.length]));
   return out.map(({ id, title, why }) => ({ id, title, why }));

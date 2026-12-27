@@ -1,9 +1,10 @@
-// 六樣受害物品，0 完好 → 3 慘不忍睹。原點＝物品底部中央的地面點，單位與 drawDog 相同。
+// 受害物品（這裡六樣，另外六樣在 objects2.js），0 完好 → 3 慘不忍睹。原點＝物品底部中央的地面點，單位與 drawDog 相同。
 // 可互動感：深墨粗線＋奶油色貼紙邊（背景家具只有細棕線）。圖案依尺寸快取。
+import { drawExtra, EXTRA } from './objects2.js';
 import { INK, TAU, blob, cached, clamp, cloud, curve, deviceScale, dot, hash, lerp, limb, line, oval, pen, rng, shape, withPen } from './pen.js';
 
-const BOX = { sofa: [-170, -130, 340, 190], slipper: [-128, -80, 256, 135], cake: [-115, -135, 230, 195], plant: [-110, -165, 220, 210], paper: [-135, -135, 270, 190], pillow: [-130, -115, 260, 175] };
-const DRAW = { sofa, slipper, cake, plant, paper, pillow };
+const BOX = { sofa: [-170, -130, 340, 190], slipper: [-128, -80, 256, 135], cake: [-115, -135, 230, 195], plant: [-110, -165, 220, 210], paper: [-135, -135, 270, 190], pillow: [-130, -115, 260, 175], ...EXTRA.box };
+const DRAW = { sofa, slipper, cake, plant, paper, pillow, ...drawExtra({ tuft, scrap, bites, spring, toothRow, pawPrint, pawMark, bone, shadow }) };
 
 export function drawObject(ctx, id, level, px, py, scale, o = {}) {
   const fn = DRAW[id]; if (!fn) return;
@@ -30,6 +31,7 @@ function floaters(ctx, id, lv, t) {
     const p = (t * 0.16 + hash(i * 3 + 1)) % 1, x = (hash(i + 2) - 0.5) * 170 + Math.sin(t * 1.3 + i * 2) * 13, y = -118 + p * 112;
     ctx.save(); ctx.globalAlpha *= Math.sin(p * Math.PI); ctx.translate(x, y); ctx.rotate(Math.sin(t * 1.3 + i * 2) * 0.7); id === 'pillow' ? feather(ctx, 0, 0, 10, 0.3) : tuft(ctx, 0, 0, 4.6, i); ctx.restore();
   }
+  if (EXTRA.float[id]) EXTRA.float[id](ctx, lv, t);
   if (id === 'cake' && lv === 3) for (let i = 0; i < 2; i++) { const a = t * (2.3 + i) + i * 3; dot(ctx, Math.cos(a) * 26, -72 + Math.sin(a * 1.7) * 12, 1.8, INK); }
 }
 function tuft(ctx, x, y, r, s = 1) { shape(ctx, cloud(x, y, r * 1.2, r, 7, s, 0.24), { raw: true, fill: '#fffdf6', w: 2.6, in: c => blob(c, oval(x + r * 0.3, y + r * 0.6, r, r * 0.5), '#e2d8cc') }); }

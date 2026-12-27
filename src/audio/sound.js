@@ -1,10 +1,11 @@
 // 播放層：把合成好的波形放出來、排配樂，以及處理手機切出去再回來的各種狀況。
 import { SR, clamp } from './dsp.js';
 import { synthBark } from './bark.js';
-import { sfxKey, sfxName, synthSfx, variants } from './sfx.js';
+import { LEAD, createTail, sfxKey, sfxName, synthSfx, variants, wagOpts } from './sfx.js';
 import { noteKey, synthNote, tune, tuneName } from './tunes.js';
 
-const MAX_VOICES = 16, AHEAD = 0.25, MUSIC_GAIN = 0.42;
+const MAX_VOICES = 16, AHEAD = 0.25, MUSIC_GAIN = 0.36, DUCK = 0.4; // DUCK：狗叫、主人說話時配樂縮到四成
+const HEAVY = ['reveal', 'ownerSigh', 'ownerAsk', 'ownerVerdict', 'shout', 'shoutHeard', 'shoutSafe', 'wronged', 'caught', 'win', 'keys', 'door'];
 
 class Sound {
   constructor() {
@@ -17,7 +18,17 @@ class Sound {
   unlock() {
     this.unlocked = true; this._listen();
     if (!this.ctx || this.wantRebuild || this.ctx.state === 'closed') this._build();
-    this._resume(true);
+    this._resume(true); this._warm();
+  }
+  /** 比較花時間的聲音趁空檔先算好，要用時才不會卡一下 */
+  _warm() {
+    if (this.warming) return; this.warming = true; const todo = HEAVY.flatMap(n => Array.from({ length: variants(n) }, (_, v) => [n, v]));
+    const next = () => { const x = todo.shift(); if (!x) return; const k = sfxKey(x[0], {}, x[1]); if (!this.pcm.has(k)) this.pcm.set(k, synthSfx(x[0], {}, x[1])); setTimeout(next, 120); };
+    setTimeout(next, 1500);
+  }
+  _duck(sec) {
+    const t = this.ctx.currentTime, g = this.duckBus.gain, end = t + sec; if (end <= this.duckEnd) return; this.duckEnd = end;
+    g.cancelScheduledValues(t); g.setTargetAtTime(DUCK, t, 0.02); g.setTargetAtTime(1, end, 0.25);
   }
   _build() {
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext; if (!AC) return;
@@ -32,7 +43,7 @@ class Sound {
     for (let i = 0; i < k.length; i++) { const x = i / 1024 - 1, a = Math.abs(x); k[i] = a <= 0.7 ? x : Math.sign(x) * (0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28)); }
     soft.curve = k; trim.connect(soft); soft.connect(c.destination); this.out = soft;
     this.sfxBus = c.createGain(); this.sfxBus.gain.value = this.vol.sfx; this.sfxBus.connect(comp);
-    this.musicBus = c.createGain(); this.musicBus.gain.value = this.vol.music * MUSIC_GAIN; this.musicBus.connect(comp);
+    this.musicBus = c.createGain(); this.musicBus.gain.value = this.vol.music * MUSIC_GAIN; this.duckBus = c.createGain(); this.musicBus.connect(this.duckBus); this.duckBus.connect(comp); this.duckEnd = 0;
     c.onstatechange = () => { if (this.ctx === c && c.state !== 'running') this._resume(false); };
     if (this.song) this._startSong(this.song.t);
   }
@@ -67,32 +78,36 @@ class Sound {
     let p = this.pcm.get(key); if (!p) this.pcm.set(key, p = make());
     b = this.ctx.createBuffer(1, p.length, SR); b.getChannelData(0).set(p); this.bufs.set(key, b); return b;
   }
-  _start(buffer, { vol = 1, pan = 0, rate = 1 } = {}, at = 0) {
+  _start(buffer, { vol = 1, pan = 0, rate = 1, soft = false } = {}, at = 0) {
     const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = buffer; s.playbackRate.value = clamp(rate, 0.25, 4); g.gain.value = clamp(vol, 0, 1.5); s.connect(g);
     let tail = g; if (pan && c.createStereoPanner) { tail = c.createStereoPanner(); tail.pan.value = clamp(pan, -1, 1); g.connect(tail); }
     tail.connect(this.sfxBus); s.start(at);
     if (this.voices.size >= MAX_VOICES) { const first = this.voices.values().next().value; this.voices.delete(first); try { first.stop(); } catch { /* 已停 */ } }
     this.voices.add(s); s.onended = () => { this.voices.delete(s); tail.disconnect(); };
-    this.quietAt = Math.max(this.quietAt, c.currentTime + buffer.duration / rate);
+    if (!soft) this.quietAt = Math.max(this.quietAt, c.currentTime + buffer.duration / rate);
     return s;
   }
   /**
-   * 音效。opts：vol 0..1、pan -1..1、rate 播放速度；chew／break 用 obj（物品 id）或 mat；drumroll 用 dur；tick 用 last。
+   * 音效。opts：vol 0..1、pan -1..1、rate 播放速度；chew／break 用 obj（物品 id）或 mat（布偶熊另看 level）；drumroll 用 dur、pause（結尾安靜幾秒）；wag 用 amp；tick 用 last。
    * 聲音還沒解鎖時安靜略過，不會之後一次全部爆出來。
    */
   play(name, opts = {}) {
     if (!sfxName(name)) { if (!this.warned.has(name)) { this.warned.add(name); console.warn('沒有這個音效：' + name); } return; }
     if (!this.ready) return;
     opts = opts || {};
-    const v = Math.floor(Math.random() * variants(name));
+    const v = Math.floor(Math.random() * variants(name)), n = sfxName(name);
+    if (n === 'wag') opts = { ...wagOpts(opts.amp ?? 0.6), soft: true };
     this._start(this._buffer(sfxKey(name, opts, v), () => synthSfx(name, opts, v)), opts);
+    if (LEAD.has(n)) this._duck(this._buffer(sfxKey(name, opts, v)).duration * 0.8);
   }
   /** 狗叫：每次都重新合成，所以沒有兩聲一模一樣 */
   bark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, pan = 0, vol = 1 } = {}) {
     if (!this.ready) return;
     const p = synthBark(dogId, { loud, pitch, dur, seed: Math.random() * 2 ** 32 }), b = this.ctx.createBuffer(1, p.length, SR);
-    b.getChannelData(0).set(p); this._start(b, { vol, pan });
+    b.getChannelData(0).set(p); this._start(b, { vol, pan }); this._duck(b.duration);
   }
+  /** 問話反應期每格呼叫，給尾巴位置 -1..1；甩得大才會「咻」，幅度越大越高。壓住就沒聲音。 */
+  tail(v) { if (!this.ready) return; const a = (this.tailer ||= createTail())(v, this.ctx.currentTime); if (a) this.play('wag', { amp: a }); }
   setVolume({ sfx, music } = {}) {
     if (sfx != null) this.vol.sfx = clamp(+sfx || 0); if (music != null) this.vol.music = clamp(+music || 0);
     if (!this.ctx) return; const t = this.ctx.currentTime;

@@ -13,7 +13,10 @@ canvas{width:100%;height:110px;background:#2b211a;border-radius:12px;display:blo
 <label>音高 pitch<input type="range" id="pitch" min="0" max="1" step=".01" value=".5"><output></output></label>
 <label>長度 dur<input type="range" id="dur" min=".1" max="1" step=".01" value=".25"><output></output></label>
 <button id="all">六隻一起叫</button>
-<h2>音效</h2><div id="sfx"></div><h2>啃咬與壞掉（依材質）</h2><div id="mats"></div>
+<h2>音效</h2><div id="sfx"></div><h2>主人說話</h2><div id="owner"></div>
+<h2>揭曉流程</h2><div id="flow"></div>
+<h2>十二樣物品：啃、壞掉</h2><div id="mats"></div>
+<h2>尾巴（左右拖，甩越大咻越高）</h2><label>尾巴<input type="range" id="tail" min="-1" max="1" step=".01" value="0"><output></output></label><button id="wild">自動甩：從小到大</button>
 <h2>配樂</h2><div id="music"></div><label>速度<input type="range" id="rate" min=".8" max="1.6" step=".05" value="1"><output></output></label>
 <h2>總音量</h2><label>音效<input type="range" id="vs" min="0" max="1" step=".01" value="1"><output></output></label><label>配樂<input type="range" id="vm" min="0" max="1" step=".01" value="1"><output></output></label>
 <h2>麥克風（只在這台裝置上分析）</h2><button id="mic">開麥，用我的聲音當狗</button><select id="who" style="font:inherit;height:44px"></select><label>音量<progress id="lv" max="1" value="0" style="flex:1"></progress></label><div id="log"></div>
@@ -21,7 +24,7 @@ canvas{width:100%;height:110px;background:#2b211a;border-radius:12px;display:blo
 import { DOGS, OBJECTS } from '../src/data.js';
 import { sound } from '../src/audio/sound.js';
 import { createVoice } from '../src/audio/voice.js';
-import { SFX, synthSfx, MATERIALS } from '../src/audio/sfx.js';
+import { SFX, synthSfx } from '../src/audio/sfx.js';
 import { synthBark } from '../src/audio/bark.js';
 import { TUNE_NAMES } from '../src/audio/tunes.js';
 import { SR, loudness, peak } from '../src/audio/dsp.js';
@@ -37,7 +40,15 @@ const MOOD = { 普通: val, 嗚咽: () => ({ loud: .2, pitch: .8, dur: .3 }), �
 for (const d of DOGS) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<b>${d.name}</b>`; $('dogs').append(r); for (const [k, o] of Object.entries(MOOD)) btn(r, k, () => { sound.bark(d.id, o()); show(d.name + ' ' + k, synthBark(d.id, o())); }); $('who').add(new Option(d.name, d.id)); }
 $('all').onclick = () => { sound.unlock(); DOGS.forEach((d, i) => setTimeout(() => sound.bark(d.id, { ...val(), pan: i / 2.5 - 1 }), 100 + i * 60)); };
 for (const n of Object.keys(SFX)) btn($('sfx'), n, () => { sound.play(n); show(n, synthSfx(n)); });
-for (const n of ['chew', 'break']) for (const mat of MATERIALS) btn($('mats'), `${n} ${mat}`, () => { sound.play(n, { mat }); show(n + ' ' + mat, synthSfx(n, { mat })); });
+const NAMES = { shout: '喊話「不准咬！」', shoutHeard: '嘴巴沒停，被聽到', shoutSafe: '安全過關', ownerAsk: '「這是誰咬的？」', ownerSigh: '開門看到慘狀', ownerVerdict: '宣判' };
+for (const [n, t] of Object.entries(NAMES)) btn($('owner'), t, () => { sound.play(n); show(t, synthSfx(n)); });
+btn($('flow'), '互指「噹！」', () => { sound.play('reveal'); show('噹！', synthSfx('reveal')); });
+btn($('flow'), '鼓聲 → 停 → 抓到', () => { sound.play('drumroll', { dur: 2.4 }); show('鼓聲停頓', synthSfx('drumroll', { dur: 2.4 })); setTimeout(() => sound.play('caught'), 2400); });
+btn($('flow'), '被冤枉的小提琴', () => { sound.play('wronged'); show('小提琴', synthSfx('wronged')); });
+btn($('flow'), '咚！＋這是誰咬的？', () => { sound.play('ask'); setTimeout(() => sound.play('ownerAsk'), 350); });
+for (const o of OBJECTS) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<b>${o.name}</b>`; $('mats').append(r); for (const level of o.id === 'bear' ? [0, 1, 2, 3] : [0]) btn(r, o.id === 'bear' ? `啃（第 ${level} 級）` : '啃', () => { sound.play('chew', { obj: o.id, level }); show(o.name, synthSfx('chew', { obj: o.id, level })); }); btn(r, '壞掉', () => { sound.play('break', { obj: o.id }); show(o.name + '壞掉', synthSfx('break', { obj: o.id })); }); }
+$('tail').addEventListener('input', () => sound.tail(+$('tail').value));
+$('wild').onclick = () => { sound.unlock(); const t0 = performance.now(), f = () => { const t = (performance.now() - t0) / 1000; if (t > 5) return; $('tail').value = Math.sin(t * 9) * t / 5; sound.tail(+$('tail').value); requestAnimationFrame(f); }; f(); };
 let song = null; const mus = [...TUNE_NAMES, null].map(n => btn($('music'), n || '停', b => { mus.forEach(x => x.classList.toggle('on', x === b && !!n)); song = n; sound.music(n, { rate: +$('rate').value }); }));
 document.querySelectorAll('input[type=range]').forEach(i => { const f = () => { i.nextElementSibling.value = i.value; if (i.id === 'rate') sound.music(song, { rate: +i.value }); if (i.id === 'vs' || i.id === 'vm') sound.setVolume({ sfx: +$('vs').value, music: +$('vm').value }); }; i.oninput = f; i.nextElementSibling.value = i.value; });
 let v = null; $('mic').onclick = async () => {

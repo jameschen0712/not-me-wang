@@ -22,7 +22,7 @@ const root = document.getElementById('app')
 const app = {
   session: null, screen: null, key: '', t: 0, voices: {}, shakeK: 0, set: { sfx: true, music: true, shake: true, ...store.get('set', {}) },
 
-  show(key, make) { if (this.key === key) return; this.screen && this.screen.destroy && this.screen.destroy(); closeSheet(); this.key = key; this.screen = make(); this.root2.replaceChildren(this.screen.el); this.root2.scrollTop = 0 },
+  show(key, make) { if (this.key === key) return; this.screen && this.screen.destroy && this.screen.destroy(); if (!document.querySelector('.sheet .pc')) closeSheet(); this.key = key; this.screen = make(); this.root2.replaceChildren(this.screen.el); this.root2.scrollTop = 0 },
   home(msg, title) { this.drop(); this.show('home' + Math.random(), () => new Home(this)); music('lobby'); if (msg) sheet(title || '回到首頁了', h('div', { class: 'msg' }, h('p', null, msg), btn('知道了', closeSheet, { cls: 'big yellow', t: 'ok' }))) },
   drop() { if (this.session) { const s = this.session; this.session = null; s.on({}); s.close() } mic.disable(); this.net(null); wake(false) },
 

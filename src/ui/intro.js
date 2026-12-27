@@ -1,12 +1,10 @@
 // 每局開頭：清楚告訴你這局是主人還是狗；以及「只玩審問」時主人的等待畫面
-import { h, canvas, begin, Layer, clamp, back, text, clear } from './dom.js'
+import { h, canvas, begin, Layer, clamp, back, text } from './dom.js'
 import { Shell } from './shell.js'
-import { dogById } from '../data.js'
-import { drawDogFace } from './deps.js'
+import { drawDogFace, drawOwnerFeet } from './deps.js'
 import { heightWall } from './wall.js'
 import { fatText, label } from './type.js'
-import { tie, badge } from './bits.js'
-import { drawDoor } from './office.js'
+import { door } from './office.js'
 
 export class Intro extends Shell {
   constructor(app) { super(app, 'intro'); this.s = app.session; this.cv = canvas('full'); this.wall = new Layer((c, w, H) => heightWall(c, w, H, { floor: 0.9 })); this.stage.append(this.cv) }
@@ -15,8 +13,8 @@ export class Intro extends Shell {
     this.time(null); this.say(v.rounds > 1 ? `第 ${v.round} 局，總共 ${v.rounds} 局` : '')
     const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g; this.wall.paint(ctx, w, H, t)
     const s = Math.min(w * 0.78, H * 0.5), cx = w / 2, cy = H * 0.56
-    drawDogFace(ctx, me.dog, cx, cy, s, { t, mood: own ? 'neutral' : me.cone ? 'sad' : 'innocent', bark: 0, cone: !own && me.cone, tail: Math.sin(t * 7) * 0.6, tailAmp: own ? 0 : 0.22, look: { x: Math.sin(t) * 0.5, y: 0 } })
-    if (own) tie(ctx, cx - s * 0.04, cy + s * 0.2, s * 0.24)
+    if (own) drawOwnerFeet(ctx, cx, H * 0.9 - s * 0.62, s * 1.05, { t, leg: 320 })
+    else drawDogFace(ctx, me.dog, cx, cy, s, { t, mood: me.cone ? 'sad' : 'innocent', bark: 0, cone: me.cone, tail: Math.sin(t * 7) * 0.6, tailAmp: 0.22, look: { x: Math.sin(t) * 0.5, y: 0 } })
     const a = back(k * 2.2); ctx.save(); ctx.translate(w / 2, H * 0.14); ctx.scale(a, a); ctx.rotate(-0.03)
     fatText(ctx, own ? '這局你是主人' : '這局你是狗', 0, 0, Math.min(62, w * 0.145), { fill: own ? '#bfe0ff' : '#ffcf24', drop: own ? '#2f74d0' : '#e23b3b', wobble: 0.8, maxW: w * 0.88 }); ctx.restore()
     if (k > 0.7) { const q = clamp((k - 0.7) * 4), fs = Math.min(22, w * 0.05); ctx.globalAlpha = q
@@ -32,7 +30,7 @@ export class Waiting extends Shell {
     const v = this.s.view; if (!v) return; this.t0 ??= t; const keys = v.phase === 'keys'
     this.time(this.s.left(), { quiet: true }); this.say(keys ? '到家了！裡面好像有腳步聲……' : '你在門外，狗狗們正在做壞事')
     text(this.tip, TIPS[(this.i0 + Math.floor((t - this.t0) / 4.5)) % TIPS.length])
-    const g = begin(this.cv); if (g) drawDoor(g.ctx, g.w, g.h, t, keys ? (t * 0.9) % 1.6 : 9, v)
+    const g = begin(this.cv); if (g) door(g.ctx, g.w, g.h, t, keys ? clamp((v.total - this.s.left() - 5.2) / 2.4) : 0)
   }
 }
 
@@ -41,4 +39,3 @@ export class Late extends Shell {
   constructor(app) { super(app, 'late'); this.s = app.session; this.cv = canvas('full'); this.wall = new Layer((c, w, H) => heightWall(c, w, H)); this.stage.append(this.cv) }
   frame(t) { this.time(null); this.say('這場玩到一半，結束就換你加入'); const g = begin(this.cv); if (!g) return; const me = this.s.player(this.s.me); this.wall.paint(g.ctx, g.w, g.h, t); const s = Math.min(g.w * 0.8, g.h * 0.6); drawDogFace(g.ctx, me ? me.dog : 'yuan', g.w / 2, g.h * 0.55, s, { t, mood: 'sleep', bark: 0, tail: Math.sin(t) * 0.2, tailAmp: 0.22, look: { x: 0, y: 0 } }) }
 }
-void dogById; void badge; void clear

@@ -27,12 +27,13 @@ with Rig() as R:
             host.wait_for_timeout(5000)
             for i, d in enumerate(dogs): d.keyboard.up(['ArrowRight', 'ArrowLeft', 'ArrowRight'][i])
             rm = view(dogs[0], 'v.house.dogs.find(d=>d.id===v.me.id).room'); T(own, f'cam-{rm}').click(); host.wait_for_timeout(350); snap(f'{rnd}-warn'); host.wait_for_timeout(1200); snap(f'{rnd}-live')
+            T(own, 'shout').click(); host.wait_for_timeout(500); snap(f'{rnd}-shout'); dogs[0].keyboard.up('Space'); host.wait_for_timeout(900); snap(f'{rnd}-heard'); print('  嘴巴沒停：', view(own, 'v.office.shouts[0].heard.length')); 
             for d in dogs: d.keyboard.up('Space')
             host.evaluate('__test.speed(8)')
         else:
             for k in range(3):
                 for d in dogs:
-                    o = view(d, "v.pick&&!v.pick.busy&&(v.pick.objects.find(o=>!o.owner||(o.owner===v.me.id&&o.level<3))||{}).id")
+                    o = view(d, "v.pick&&!v.pick.busy&&(v.pick.objects.find(o=>o.owner===v.me.id&&o.level<3)||v.pick.objects.find(o=>!o.owner)||{}).id")
                     if o: T(d, 'pick-' + o).click()
                 host.wait_for_timeout(700); 
                 if k == 0: snap(f'{rnd}-pick')
@@ -41,11 +42,11 @@ with Rig() as R:
         host.evaluate('__test.speed(1)'); host.wait_for_timeout(500); snap(f'{rnd}-keys')
         for p in P: until(p, "v.phase==='interrogate'", 60000)
         for q in range(1 if rnd > 1 else 2):
-            own.locator('.ev').nth(q).click(); T(own, 'ask').click(); 
+            host.evaluate('__test.speed(0.35)'); own.locator('.ev').nth(q).click(); T(own, 'ask').click(); 
             for d in dogs: until(d, "v.court.ask&&v.court.ask.stage==='react'")
             for i, d in enumerate(dogs): d.locator('.slot:not(.me)').nth(i % 3).click(); 
             b = T(dogs[0], 'bark').bounding_box(); dogs[0].mouse.move(b['x'] + 30, b['y'] + b['height'] - 20); dogs[0].mouse.down(); host.wait_for_timeout(500); snap(f'{rnd}-react{q}'); dogs[0].mouse.up()
-            until(own, "v.court.ask&&v.court.ask.stage==='reveal'"); host.wait_for_timeout(900); snap(f'{rnd}-reveal{q}'); until(own, '!v.court.ask')
+            until(own, "v.court.ask&&v.court.ask.stage==='reveal'"); host.wait_for_timeout(900); snap(f'{rnd}-reveal{q}'); host.evaluate('__test.speed(1)'); until(own, '!v.court.ask')
         T(own, 'submit').click(); T(own, 'submit').click()
         for p in P: until(p, "v.phase==='verdict'")
         own.locator('.ev').nth(0).click(); own.locator('.slot').nth(0).click(); host.wait_for_timeout(500); snap(f'{rnd}-verdict'); T(own, 'submit').click()
@@ -67,4 +68,4 @@ with Rig() as R:
     T(P[2], 'gear').click(); P[2].wait_for_timeout(200); shot(P[2], f'm-{mode}-settings'); T(P[2], 'set-leave').click(); T(P[2], 'leave-yes').click(); T(P[2], 'host').wait_for(); host.wait_for_timeout(600)
     T(host, 'gear').click(); T(host, 'set-leave').click(); host.wait_for_timeout(200); shot(host, f'm-{mode}-hostleave'); T(host, 'leave-yes').click(); T(P[3], 'ok').wait_for(timeout=15000); shot(P[3], f'm-{mode}-closed'); print('房主離開有提示 OK')
     q = R.page('phone', url=BASE + '&room=ACDF'.replace('A', '4'), name='路人'); T(q, 'go').click(); q.wait_for_selector('.err:not(:empty)', timeout=30000); shot(q, f'm-{mode}-notfound'); print('找不到房間：', q.locator('.err').inner_text())
-    print('錯誤：', R.errors[:20])
+    print('錯誤：', R.errors[:20]); sys.exit(1 if R.errors else 0)

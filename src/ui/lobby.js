@@ -31,7 +31,8 @@ export class Lobby {
       h('div', { class: 'lob-bar' }, btn('離開', () => app.leaveAsk(), { cls: 'mini ghost', t: 'leave' }), btn('', () => app.settings(), { cls: 'gear', aria: '設定', icon: 'settings', t: 'gear' })),
       h('div', { class: 'lob-main' }, top,
         h('section', { class: 'sec pick-dog' }, h('h2', null, '選你的狗'), h('div', { class: 'dogs' }, this.dogs.map(x => x.b)), this.trait,
-          h('div', { class: 'mic-row' }, this.micB, h('div', { class: 'meter', 'aria-hidden': 'true' }, this.meter)), this.micT),
+          h('div', { class: 'mic-row' }, this.micB, h('div', { class: 'meter', 'aria-hidden': 'true' }, this.meter)), this.micT,
+          /iP(hone|ad|od)/.test(navigator.userAgent) ? h('p', { class: 'mic-t mute' }, '沒有聲音的話，看一下 iPhone 側邊的靜音鍵') : null),
         h('section', { class: 'sec who' }, h('h2', null, this.count), this.list),
         this.solo ? null : h('section', { class: 'sec how' }, this.tog)),
       h('footer', { class: 'lob-foot' }, h('div', { class: 'seg', role: 'group', 'aria-label': '玩法' }, this.modeB.map(x => x[1])), this.startB))

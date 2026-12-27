@@ -10,3 +10,9 @@ export { drawDogArm } from './dog-face.js';
 export { drawOwnerHand, drawOwnerFeet } from './owner.js';
 export { drawDoor } from './door.js';
 export { drawLogo } from './glyph.js';
+// 第三批
+export { drawDogRear, dogRearTail } from './dog-rear.js';
+// 第四批
+export { drawShout } from './shout.js';
+export { drawPostcard, POSTCARD_URL } from './postcard.js';
+export { drawHomeScene } from './home-scene.js';
