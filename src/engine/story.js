@@ -16,3 +16,9 @@ export function pickStory(items, last) {
   c.sort((a, b) => b.score - a.score);
   return c[0]?.s ?? null;
 }
+
+// 一件東西的真相有多精彩：騙到越多人、冤枉了狗、有人互指，就越後面播
+export function spice(i) {
+  const p = i.points ?? {}, mutual = Object.keys(p).some(a => p[p[a]] === a);
+  return i.tricked.length * 2 + (!i.hit && i.accused !== 'cat' ? 1.5 : 0) + (mutual ? 1 : 0) + i.level * 0.1;
+}

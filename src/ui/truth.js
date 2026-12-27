@@ -1,4 +1,5 @@
-// 真相大公開。每一件三拍：嘴上說的（牠當時指著誰）→ 實際上（監視影片）→ 蓋章；最後一頁講這局最精彩的故事。
+// 真相大公開。每一件：嘴上說的（當時真的有狗指了誰才演）→ 實際上（監視影片）→ 蓋章；最後一頁講這局最精彩的故事。
+// 沒問過的（items[i].asked === false）直接從「實際上」開始，3 秒內演完。最後一件會先停一下：關燈、鼓聲、鏡頭推近，才揭曉。
 // 時間都由引擎給：items[i].at／dur、storyAt。
 import { h, btn, canvas, begin, Layer, clamp, back, easeOut, lerp, text } from './dom.js'
 import { Shell } from './shell.js'
@@ -50,37 +51,41 @@ export class Truth extends Shell {
   item(ctx, w, H, v, T, it, i, n, e, dur, t) {
     const o = objById[it.objId], C = this.who(v, it.culprit), A = this.who(v, it.accused), tall = H > w, cat = it.culprit === 'cat', easy = cat && it.hit, big = Math.min(tall ? w * 0.13 : H * 0.12, 62)
     if (easy) return this.quick(ctx, w, H, v, it, i, n, e, t, big)
-    const say = Math.min(1.15, dur * 0.21), play = dur * 0.33, end = say + play, tag = (s, bg) => { const f = Math.min(big * 0.62, 34); ctx.save(); ctx.translate(tall ? w / 2 : w * (bg === YEL ? 0.16 : 0.325), Math.max(f, H * (tall ? 0.055 : 0.075))); ctx.rotate(-0.03); label(ctx, s, 0, 0, f, { bg, fg: bg === YEL ? INK : '#fffef8', line: INK, r: 4 }); ctx.restore() }
+    const quickie = it.asked === false, D = quickie ? Math.min(dur, 3) : dur, pts = it.points || {}
+    // 誰說了什麼：狗做的就是牠自己指了誰；貓做的就挑一隻指錯、主人又信了的。沒人指就不演這拍
+    const said = quickie ? null : cat ? Object.keys(pts).find(id => pts[id] === it.accused && pts[id] !== 'cat') || null : pts[it.culprit] ? it.culprit : null
+    const say = said ? Math.min(1.15, D * 0.21) : 0, last = i === n - 1 && n > 1, hush = last ? Math.min(1, D * 0.2) : 0, play = D * (quickie ? 0.36 : 0.33) + hush * 0.25, end = say + hush + play, tag = (s, bg) => { const f = Math.min(big * 0.62, 34); ctx.save(); ctx.translate(tall ? w / 2 : w * (bg === YEL ? 0.16 : 0.325), Math.max(f, H * (tall ? 0.055 : 0.075))); ctx.rotate(-0.03); label(ctx, s, 0, 0, f, { bg, fg: bg === YEL ? INK : '#fffef8', line: INK, r: 4 }); ctx.restore() }
     this.say(e < end ? `第 ${i + 1} 件：${o.name}` : it.hit ? `主人說對了！這件的點心歸主人` : it.accused === 'cat' ? `${C.n}溜掉了，主人以為是貓` : `主人冤枉了${A.n}！`, e < end ? '' : it.hit ? 'good' : 'bad')
 
     // ── 一、嘴上說的 ──
     if (e < say) {
-      this.once('q' + i, () => { sfx('grab') }); const to = it.points && it.points[it.culprit], k = e * 5, f = tall ? Math.min(w * 0.58, H * 0.34) : Math.min(H * 0.62, w * 0.3)
+      this.once('q' + i, () => { sfx('grab') }); const to = pts[said], k = e * 5, f = tall ? Math.min(w * 0.58, H * 0.34) : Math.min(H * 0.62, w * 0.3)
       const ox = tall ? w / 2 : w * 0.16, oy = tall ? H * 0.215 : H * 0.45; objectIn(ctx, it.objId, it.level, ox, oy, (tall ? w * 0.5 : w * 0.24) * back(e * 5), { t, fit: tall ? H * 0.2 : H * 0.4 }); label(ctx, o.name, ox, oy + (tall ? H * 0.128 : H * 0.28), Math.min(26, big * 0.55))
       const P = { cx: tall ? w * 0.29 : w * 0.45, cy: tall ? H * 0.72 : H * 0.58, f }, Q = { cx: tall ? w * 0.74 : w * 0.81, cy: tall ? H * 0.68 : H * 0.55, f: f * 0.86 }
-      const line = cat ? '（看別的地方）' : to ? `是${this.who(v, to).n}咬的！` : '不是我汪！'
-      if (to && !cat) this.accuse(ctx, v, it.culprit, to, P, Q, t, k, { mood: 'angry', bark: Math.abs(Math.sin(t * 13)) * 0.6, bmood: 'shock' })
-      else this.face(ctx, v, it.culprit, w * (tall ? 0.5 : 0.62), P.cy, f * 1.15, { t, mood: 'innocent', bark: Math.abs(Math.sin(t * 11)) * 0.4 })
-      this.bubble(ctx, line, tall ? w * 0.5 : w * 0.6, tall ? H * 0.455 : H * 0.17, Math.min(big * 0.8, 42), to && !cat ? P.cx : w * (tall ? 0.5 : 0.62), back(e * 6), w)
+      this.accuse(ctx, v, said, to, P, Q, t, k, { mood: 'angry', bark: Math.abs(Math.sin(t * 13)) * 0.6, bmood: 'shock' })
+      this.bubble(ctx, `是${this.who(v, to).n}咬的！`, tall ? w * 0.5 : w * 0.6, tall ? H * 0.455 : H * 0.17, Math.min(big * 0.8, 42), P.cx, back(e * 6), w)
       return tag('嘴上說的', YEL)
     }
 
     // ── 二、實際上：監視影片 ──
     const clip = this.clip(it), fw = tall ? Math.min(w * 0.95, H * 0.42 * 1.6) : Math.min(w * 0.6, H * 0.8 * 1.6), fh = fw / 1.62, fx = tall ? (w - fw) / 2 : w * 0.025, fy = tall ? H * 0.105 : Math.max(H * 0.115, (H - fh) * 0.5)
-    const F = clip.frames, q = clamp((e - say) / play), up = clip.upAt ?? Math.max(0, F.length - 5), fi = Math.min(F.length - 1, q * F.length * 1.04), a = F[Math.floor(fi)] || F[F.length - 1], b = F[Math.min(F.length - 1, Math.floor(fi) + 1)] || a, fk = fi % 1, past = fi >= up
-    this.once('c' + i, () => sfx('tape')); if (past) this.once('u' + i, () => { sfx('break', { obj: it.objId }); this.app.shake(12) }); else if (Math.floor(fi / 4) !== this._ch) { this._ch = Math.floor(fi / 4); if (a && a.dogs.some(d => d.act === 'bite')) sfx('chew', { obj: it.objId }) }
-    const mix = (x, y) => ({ ...x, x: lerp(x.x, y ? y.x : x.x, fk), y: lerp(x.y, y ? y.y : x.y, fk) }), dogs = a ? a.dogs.map(d => ({ ...mix(d, b.dogs.find(z => z.id === d.id)), dog: this.who(v, d.id).dog, cone: this.who(v, d.id).p.cone, me: false })) : [], puss = a && a.cat ? mix(a.cat, b.cat) : null
-    const star = cat ? puss : dogs.find(d => d.id === it.culprit), sx = star ? clamp(star.x / 100, 0.3, 0.7) : 0.5, z = past ? 1.34 : 1 + easeOut(q * 1.4) * 0.22   // 鏡頭慢慢推向真兇
+    const wait = e < say + hush, hk = hush ? clamp((e - say) / hush) : 1, F = clip.frames, q = clamp((e - say - hush) / play), up = clip.upAt ?? Math.max(0, F.length - 5), fi = Math.min(F.length - 1, q * F.length * 1.04), a = F[Math.floor(fi)] || F[F.length - 1], b = F[Math.min(F.length - 1, Math.floor(fi) + 1)] || a, fk = fi % 1, past = fi >= up
+    if (wait) this.once('d' + i, () => sfx('drum')); else this.once('c' + i, () => sfx('tape')); if (wait); else if (past) this.once('u' + i, () => { sfx('break', { obj: it.objId }); this.app.shake(12) }); else if (Math.floor(fi / 4) !== this._ch) { this._ch = Math.floor(fi / 4); if (a && a.dogs.some(d => d.act === 'bite')) sfx('chew', { obj: it.objId }) }
+    const mix = (x, y) => ({ ...x, x: lerp(x.x, y ? y.x : x.x, fk), y: lerp(x.y, y ? y.y : x.y, fk) }), dogs = a ? a.dogs.map(d => ({ ...mix(d, b.dogs.find(z => z.id === d.id)), dog: this.who(v, d.id).dog, cone: this.who(v, d.id).p.cone, me: false })).filter(() => !wait) : [], puss = !wait && a && a.cat ? mix(a.cat, b.cat) : null
+    const star = cat ? puss : dogs.find(d => d.id === it.culprit), sx = star ? clamp(star.x / 100, 0.3, 0.7) : wait ? clamp(o.x / 100, 0.3, 0.7) : 0.5, z = wait ? 1 + hk * hk * 0.5 : past ? (last ? 1.5 : 1.34) : 1 + easeOut(q * 1.4) * (last ? 0.34 : 0.22)   // 鏡頭慢慢推向真兇
     ctx.fillStyle = INK; ctx.fillRect(fx - 7, fy - 7, fw + 14, fh + 14); ctx.save(); ctx.translate(fx, fy); ctx.beginPath(); ctx.rect(0, 0, fw, fh); ctx.clip(); ctx.save(); ctx.translate(fw * sx, fh * 0.72); ctx.scale(z, z); ctx.translate(-fw * sx, -fh * 0.72)
-    paintRoom(ctx, clip.room, 0, 0, fw, fh, { objects: (T.objects || T.items.map(x => ({ id: x.objId }))).filter(x => objById[x.id].room === clip.room).map(x => ({ id: x.id, level: x.id === it.objId ? it.level - (past ? 0 : 1) : 0, shake: x.id === it.objId && past && e < end ? 1 : 0 })), dogs, cat: puss }, t, { names: true }); ctx.restore(); recTag(ctx, fw, fh, t, `真相 ${ROOMS[clip.room].name}`, e < end); ctx.restore()
+    paintRoom(ctx, clip.room, 0, 0, fw, fh, { objects: (T.objects || T.items.map(x => ({ id: x.objId }))).filter(x => objById[x.id].room === clip.room).map(x => ({ id: x.id, level: x.id === it.objId ? it.level - (past ? 0 : 1) : 0, shake: x.id === it.objId && past && e < end ? 1 : 0 })), dogs, cat: puss }, t, { names: true }); ctx.restore()
+    if (wait) { const g9 = ctx.createRadialGradient(fw * sx, fh * 0.7, fh * 0.12, fw * sx, fh * 0.7, fw * 0.6); g9.addColorStop(0, 'rgba(24,16,28,.12)'); g9.addColorStop(1, `rgba(24,16,28,${0.55 + hk * 0.35})`); ctx.fillStyle = g9; ctx.fillRect(0, 0, fw, fh); fatText(ctx, '真兇是……', fw / 2, fh * 0.3, Math.min(fw * 0.13, 74) * (1 + hk * 0.12), { fill: YEL, stroke: INK, drop: RED, wobble: 0.5 }) }
+    else if (last && e - say - hush < 0.18) { ctx.fillStyle = `rgba(255,253,240,${1 - (e - say - hush) / 0.18})`; ctx.fillRect(0, 0, fw, fh) }
+    recTag(ctx, fw, fh, t, `真相 ${ROOMS[clip.room].name}`, e < end); ctx.restore()
 
     const reg = tall ? { x: 0, y: fy + fh + 10, w, h: H - fy - fh - 10 } : { x: fx + fw + 7, y: 0, w: w - fx - fw - 7, h: H }, rc = reg.x + reg.w / 2
-    if (e < end) { const s = Math.min(reg.w * (tall ? 0.72 : 0.86), reg.h * 0.66), y = reg.y + reg.h * 0.46; this.face(ctx, v, it.accused, rc, y, s, { t, mood: 'shock', tail: Math.sin(t * 14) * 0.6, look: { x: tall ? 0 : -1, y: tall ? -1 : 0 } }); label(ctx, `主人判給${A.n}`, rc, y + s * 0.6, clamp(reg.w * 0.06, 16, 24)); return tag('實際上……', RED) }
+    if (e < end) { const s = Math.min(reg.w * (tall ? 0.72 : 0.86), reg.h * 0.66), y = reg.y + reg.h * 0.46; this.face(ctx, v, it.accused, rc, y, s, { t, mood: 'shock', tail: Math.sin(t * 14) * 0.6, look: { x: tall ? 0 : -1, y: tall ? -1 : 0 } }); label(ctx, `主人判給${A.n}`, rc, y + s * 0.6, clamp(reg.w * 0.06, 16, 24)); return tag(wait ? '最後一件' : '實際上……', wait ? INK : RED) }
 
     // ── 三、蓋章 ──
     const k = e - end, wrong = !it.hit, dogWrong = wrong && it.accused !== 'cat', times = dogWrong ? T.items.slice(0, i + 1).filter(x => !x.hit && x.accused === it.accused).length : 0
     this.once('s' + i, () => { sfx('stamp'); sfx(it.hit ? 'caught' : dogWrong ? 'wronged' : 'safe'); this.app.shake(16 + times * 6); this.app.buzz(120) }); if (it.hit && k > 0.6) this.once('p' + i, () => sfx('cone'))
-    const bel = it.believed || [], trick = bel.filter(id => (it.tricked || []).includes(id)), won = id => trick.includes(id), chips = trick.length ? Math.min(92, reg.h * 0.29) : bel.length ? Math.min(46, reg.h * 0.15) : 0, use = reg.h - chips * (trick.length ? 1.32 : 1), y = reg.y + use * 0.44, fs = clamp(reg.w * 0.058, 15, 26), spot = {}
+    const bel = it.believed || [], trick = bel.filter(id => (it.tricked || []).includes(id)), won = id => trick.includes(id), chips = trick.length ? Math.min(92, reg.h * 0.29) : bel.length ? Math.min(46, reg.h * 0.15) : 0, use = reg.h - Math.max(chips * (trick.length ? 1.32 : 1), tall ? 64 : 0), y = reg.y + use * 0.44, fs = clamp(reg.w * 0.058, 15, 26), spot = {}
     if (wrong) {
       const vert = !tall && reg.w < reg.h * 0.95, rh = reg.h - (trick.length ? chips * 1.15 : 0), s = vert ? Math.min(reg.w * 0.8, rh * 0.36) : Math.min(reg.w * 0.55, use * 0.76), p1 = vert ? [rc, reg.y + rh * 0.27] : [rc - reg.w * 0.245, y], p2 = vert ? [rc, reg.y + rh * 0.71] : [rc + reg.w * 0.25, y], kk = back(k * 4)
       this.face(ctx, v, it.accused, ...p1, s, { t, mood: dogWrong ? 'sad' : 'innocent', tail: 0 }); this.face(ctx, v, it.culprit, ...p2, s * (0.85 + 0.15 * kk), { t, mood: won(it.culprit) ? 'evil' : 'smug', tail: Math.sin(t * 11) * 0.8 }); spot[it.accused] = p1; spot[it.culprit] = p2
@@ -97,7 +102,7 @@ export class Truth extends Shell {
       const txt9 = (s9, x9, f9, c9, m9) => { ctx.fillStyle = c9; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = `900 ${f9}px ${FONT}`; ctx.fillText(s9, x9, 1, m9) }
       if (k > 0.45) {
         ctx.save(); ctx.translate(bx0, by0); ctx.fillStyle = INK; rr(ctx, 0, -cs / 2 - 1, cap + cw * bel.length, cs + 5, cs * 0.3); ctx.fill(); if (!lie) txt9('主人信了', cs * 0.22, cs * 0.45, PAPER, cap - cs * 0.3); ctx.restore()
-        if (lie) { this.once('lie' + i, () => { sfx('reveal'); this.app.shake(10) }); const z = back((k - 0.45) * 4), f9 = Math.min(cs * 0.72, bw / 5.4); ctx.save(); ctx.translate(bx0 + f9 * 2.7, by0 - cs * 0.5 - f9 * 0.74); ctx.rotate(-0.045 + Math.sin(t * 9) * 0.012); ctx.scale(z, z); fatText(ctx, '騙到主人！', 0, 0, f9, { fill: YEL, stroke: INK, drop: RED, wobble: 0.5 }); ctx.restore() }
+        if (lie) { this.once('lie' + i, () => { sfx('reveal'); this.app.shake(10) }); const z = back((k - 0.45) * 4), f9 = Math.min(cs * 0.72, bw / 5.4); ctx.save(); ctx.translate(bx0 + f9 * 2.7, by0 - cs * 0.5 - f9); ctx.rotate(-0.045 + Math.sin(t * 9) * 0.012); ctx.scale(z, z); fatText(ctx, '騙到主人！', 0, 0, f9, { fill: YEL, stroke: INK, drop: RED, wobble: 0.5 }); ctx.restore() }
       }
       bel.forEach((id, j) => { const a2 = clamp((k - 0.6 - j * 0.16) * 4), y2 = won(id); if (a2 <= 0) return; this.once(`b${i}${id}`, () => sfx('treat')); ctx.save(); ctx.translate(bx0 + cap + cw * j, by0 - Math.sin(a2 * Math.PI) * 18 - (y2 ? Math.abs(Math.sin(t * 7 + j)) * 3 : 0)); ctx.scale(back(a2), back(a2)); ctx.fillStyle = y2 ? RED : YEL; rr(ctx, 2, -cs / 2 + 1.5, cw - 5, cs - 1, cs * 0.24); ctx.fill(); head(ctx, this.who(v, id).dog, cs * 0.56, 0, cs * 1.08, y2 ? 'evil' : 'proud'); txt9(`+${y2 ? RULES.believed?.lie ?? 2 : RULES.believed?.true ?? 1}`, cs * 1.1, cs * (y2 ? (cw < cs * 2.1 ? 0.6 : 0.74) : 0.56), y2 ? '#fffef8' : INK, cw - cs * 1.16); ctx.restore() })
     }

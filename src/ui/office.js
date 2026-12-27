@@ -13,11 +13,10 @@ export class Office extends Shell {
     super(app, 'office'); const s = this.s = app.session; this.kick = [-9, -9, -9]; this.noise = [0, 0, 0]; this.open = [0, 0, 0]; this.seen = []; this.bang = -9
     this.wins = ROOMS.map((r, i) => { const cv = canvas('win-cv'), b = h('button', { type: 'button', class: 'win', 'data-t': 'cam-' + i, 'aria-label': `偷看${r.name}` }, cv); press(b, () => this.peek(i)); return { cv, b } })
     this.shoutB = btn('', () => { const n = this.v && shoutInfo(this.v.office); if (!n || !n.left || n.cool > 0) return; app.shake(14); app.buzz(120); sfx('shout'); s.send({ t: 'shout' }) }, { cls: 'big red shout', t: 'shout', sfx: 'grab' }); this.shoutB.hidden = true
-    this.knockB = btn('敲門', () => { if (app.t - this.bang < 0.4) return; this.bang = app.t; sfx('knock'); app.shake(5); app.buzz(40); s.send({ t: 'knock' }) }, { cls: 'white', t: 'knock', sfx: 'grab' })
     this.mouths = h('div', { class: 'mouths' })
-    this.stage.append(h('div', { class: 'yard' }, h('div', { class: 'wins' }, this.wins.map(x => x.b)), this.mouths, h('div', { class: 'obar' }, this.shoutB, this.knockB)))
+    this.stage.append(h('div', { class: 'yard' }, h('div', { class: 'wins' }, this.wins.map(x => x.b)), this.mouths, h('div', { class: 'obar' }, this.shoutB)))
   }
-  peek(i) { const o = this.v && this.v.office; if (!o || this.v.phase !== 'mischief' || o.cam) return; if (!o.looks) { sfx('deny'); this.note = { m: '偷看用完了，用喊的！', at: this.app.t }; return } sfx('camwarn'); this.s.send({ t: 'cam', room: i }) }
+  peek(i) { const o = this.v && this.v.office; if (!o || this.v.phase !== 'mischief' || o.cam) return; if (!o.looks) { sfx('deny'); this.note = { m: '偷看用完了，用喊的！', at: this.app.t }; return } sfx('camwarn'); this.snapAt = this.app.t; this.s.send({ t: 'cam', room: i }) }
   event(e, app) {
     if (e.e === 'noise') { this.kick[e.room] = app.t; sfx('notify'); app.buzz(30) } else if (e.e === 'camOn') sfx('camon')
     else if (e.e === 'shoutHeard') { const p = this.v.players.find(q => q.id === e.id); sfx('shoutHeard'); app.shake(8); this.caught = { m: `${dogById[p.dog].name}的嘴巴沒停！`, at: app.t }; if (!this.seen.includes(e.id)) { this.seen.push(e.id); const cv = canvas('mouth-cv'); cv._d = p.dog; this.mouths.append(h('span', null, cv, '嘴巴沒停')) } }
@@ -27,22 +26,23 @@ export class Office extends Shell {
   frame(t, dt) {
     const v = this.v = this.s.view, o = v && v.office; if (!o) return; const left = this.s.left()
     if (v.phase === 'keys') return this.home(t, v)
-    this.time(left, { hurry: 10 }); const cam = o.cam, live = o.live, S = shoutInfo(o), rooms = o.rooms || []
+    this.time(left, { hurry: 10 }); const cam = o.cam, raw = o.live, froze = !!(raw && (cam && cam.state === 'warn' || t - (this.snapAt ?? -9) < 1.2)), live = raw && (froze ? raw.snap || raw : raw), S = shoutInfo(o), rooms = o.rooms || []
     if (live) this.last = live
     this.shoutB.hidden = !S; if (S) { const cool = S.cool > 0; this.shoutB.disabled = !S.left || cool; text(this.shoutB.querySelector('.lb'), !S.left ? '喉嚨喊啞了' : cool ? `再等 ${Math.ceil(S.cool)} 秒` : '大喊：不准咬！'); this.shoutB.dataset.n = S.left ? `剩 ${S.left} 次` : '' }
     const got = this.caught && t - this.caught.at < 2.4 ? this.caught : null, nt = this.note && t - this.note.at < 1.8 ? this.note : null
     if (this.quiet && !(o.shouts || []).some(s => s.left > 0) && t - this.quiet > 0.5) { if (!got) sfx('shoutSafe'); this.quiet = 0 }
     // 每扇窗的吵鬧程度：平滑追上，剛有聲音時一定看得出來
-    ROOMS.forEach((_, i) => { const k = t - this.kick[i], hot = rooms[i] ? rooms[i].hot : 0, goal = Math.max(hot, k < 1.4 ? 0.5 : 0); this.noise[i] += (goal - this.noise[i]) * Math.min(1, dt * (goal > this.noise[i] ? 12 : 2.4)); const to = cam && cam.room === i ? (cam.state === 'on' ? 1 : 0.12) : 0; this.open[i] += (to - this.open[i]) * Math.min(1, dt * 11) })
+    ROOMS.forEach((_, i) => { const k = t - this.kick[i], hot = rooms[i] ? rooms[i].hot : 0, goal = Math.max(hot, k < 1.4 ? 0.5 : 0); this.noise[i] += (goal - this.noise[i]) * Math.min(1, dt * (goal > this.noise[i] ? 12 : 2.4)); const to = cam && cam.room === i ? 1 : 0; this.open[i] = clamp(this.open[i] + (to ? 1 : -1) * dt * (to ? 6 : 4)) })
     const loud = this.noise.indexOf(Math.max(...this.noise)), any = this.noise[loud] > 0.25
     if (got) this.say(got.m, 'bad'); else if (nt) this.say(nt.m)
     else if ((o.shouts || []).some(s => s.left > 0)) this.say('聽聽看，誰的嘴巴沒停……')
-    else if (live) this.say('快看！誰在咬？', 'bad'); else if (cam) this.say('偷偷拉開窗簾……')
+    else if (live) { const n = froze ? live.dogs.filter(d => d.act === 'bite').length : -1; this.say(n < 0 ? '牠們急忙坐好……' : n ? '拍到了！嘴巴正在咬！' : live.dogs.length ? '沒拍到在咬，動作真快' : '這間沒有狗', n > 0 ? 'bad' : '') } else if (cam) this.say('偷偷拉開窗簾……')
     else if (left < 6) this.say('準備開門，抓兇手！')
     else this.say(o.looks ? (any ? `${ROOMS[loud].name}好吵！點窗戶偷看` : `點窗戶偷看，還有 ${o.looks} 次`) : any ? `${ROOMS[loud].name}好吵！` : '照片拍好了，再聽聽動靜')
     this.wins.forEach((x, i) => { const on = !!(live && live.room === i); cls(x.b, 'live', on); cls(x.b, 'spent', !o.looks && !on)
       const g = begin(x.cv); if (!g) return; const sh = this.last && this.last.room === i ? this.last : null, op = this.open[i]
-      drawWindow(g.ctx, 0, 0, g.w, g.h, { t, room: i, noise: cam && cam.room === i ? 0 : this.noise[i], open: op, looksLeft: i === 0 ? o.looks : undefined, behind: (c, X, Y, W, H) => { c.save(); c.translate(X, Y); if (sh) paintShot(c, W, H, sh, v, t, true); else { c.fillStyle = '#2a2025'; c.fillRect(0, 0, W, H) } if (on) label(c, '直播中', W - 42, 18, 15, { bg: '#e23b3b' }); c.restore() } })
+      const glass = drawWindow(g.ctx, 0, 0, g.w, g.h, { t, room: i, noise: cam && cam.room === i ? 0 : this.noise[i], open: op, looksLeft: i === 0 ? o.looks : undefined, behind: (c, X, Y, W, H) => { c.save(); c.translate(X, Y); if (sh) paintShot(c, W, H, sh, v, t, !froze, froze); else { c.fillStyle = '#2a2025'; c.fillRect(0, 0, W, H) } c.restore() } })
+      if (on && glass) { const f = clamp(glass.w * 0.055, 14, 26); label(g.ctx, froze ? '點下那瞬間' : '直播中', glass.x + glass.w - f * (froze ? 3.2 : 2.2), glass.y + f * 1.15, f, froze ? { bg: '#ffcf24', fg: '#2a2025', line: '#2a2025' } : { bg: '#e23b3b' }) }
     })
     for (const cv of this.mouths.querySelectorAll('canvas')) { const g = begin(cv); if (g) badge(g.ctx, cv._d, g.w / 2, g.h / 2, g.w * 0.94, '#ff9d8f') }
   }
@@ -55,9 +55,11 @@ export class Office extends Shell {
 }
 // 喊話剩幾次、冷卻幾秒（引擎沒給就不顯示這顆鈕）
 export function shoutInfo(o) { return o && o.shoutsLeft != null ? { left: o.shoutsLeft, cool: o.shoutWait || 0 } : null }
-export function paintShot(ctx, w, H, sh, v, t, live) {
+// ring：圈出正在咬的嘴（定格照用）
+export function paintShot(ctx, w, H, sh, v, t, live, ring) {
   const P = id => v.players.find(p => p.id === id)
-  paintRoom(ctx, sh.room, 0, 0, w, H, { objects: sh.objects, dogs: sh.dogs.map(d => ({ ...d, room: sh.room, dir: d.dir || 1, dog: P(d.id).dog, cone: P(d.id).cone, pose: d.act === 'sit' ? 'innocent' : null, bark: 0 })), cat: sh.cat }, live ? t : 1, { names: true })
+  const dogs = sh.dogs.map(d => ({ ...d, room: sh.room, dir: d.dir || 1, dog: P(d.id).dog, cone: P(d.id).cone, pose: d.act === 'sit' ? 'innocent' : null, bark: 0 }))
+  paintRoom(ctx, sh.room, 0, 0, w, H, { objects: sh.objects, dogs, cat: sh.cat }, live ? t : 1, { names: true, over: ring ? c => { for (const d of dogs) if (d.act === 'bite' && d._p) { const q = d._p, R = 27 * q.scale * (1 + Math.sin(t * 9) * 0.06), x = q.px + d.dir * 62 * q.scale, y = q.py - 22 * q.scale; for (const [col, lw] of [['#2a2025', 9], ['#ff3b30', 5]]) { c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.ellipse(x, y, R * 1.15, R, -0.2, 0, 7); c.stroke() } } } : null })
 }
 // 門口：敲門、最後門打開（open 0..1；since＝離上次敲門幾秒）
 export function door(ctx, w, H, t, open, since = 9) {

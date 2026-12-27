@@ -48,7 +48,7 @@ function pattern(c, i, x0, x1, P, u, k) { // 花色：直條、格子、月亮�
 }
 
 /* (x,y,w,h) 整塊範圍（含外牆），寬扁或直立都可以。
-   room 0..2；noise 0..1 動靜大小（給平滑過的值最好看）；open 0..1 拉開窗簾；behind(ctx,x,y,w,h) 畫窗簾後面的房間（已裁切），沒給就是一片燈光
+   room 0..2；noise 0..1 動靜大小（給平滑過的值最好看）；open 0..1 拉開窗簾（1＝完全收到窗框外側，玻璃範圍內沒有任何東西擋住）；behind(ctx,x,y,w,h) 畫窗簾後面的房間（已裁切），沒給就是一片燈光
    word 不給＝依 noise 自動挑「沙沙／咔嗞！／匡啷！」，給字串＝用那個字，給 ''＝不要字
    looksLeft 給數字就在左下角畫幾隻眼睛（還能偷看幾次）；label:false 不要房名牌
    回傳玻璃範圍 {x,y,w,h,u} */
@@ -67,8 +67,8 @@ export function drawWindow(ctx, x, y, w, h, o = {}) {
     if (o.behind && op > 0.01) o.behind(ctx, P.x, P.y, P.w, P.h);
     // 兩片窗簾
     const mid = P.x + P.w / 2, half = P.w / 2 + 3 * u, sw = (s, q) => Math.sin(t * 1.3 + q * 2 + s) * 1.4 * u + Math.sin(t * 23 + q * 5) * 3 * u * sh;
-    for (const s of [-1, 1]) {
-      const X = v => mid + s * lerp(half * v, half * (0.8 + v * 0.22), e), y0 = P.y - 6 * u, y1 = P.y + P.h - 3 * u, pts = [[X(-0.02), y0, 1], [X(-0.03) + sw(s, 1), P.y + P.h * 0.5], [X(-0.02) + sw(s, 2), y1, 1]];
+    if (e < 0.97) for (const s of [-1, 1]) {   // 全開時完全滑出玻璃，不擋裡面任何東西
+      const X = v => mid + s * lerp(half * v, half * (1.06 + v * 0.16), e), y0 = P.y - 6 * u, y1 = P.y + P.h - 3 * u, pts = [[X(-0.02), y0, 1], [X(-0.03) + sw(s, 1), P.y + P.h * 0.5], [X(-0.02) + sw(s, 2), y1, 1]];
       for (let q = 1; q < 6; q++) pts.push([X(q / 5 - 0.1), y1 + 5 * u], [X(q / 5), y1 - 1 * u]); pts.push([X(1.05), y0, 1]);
       ctx.globalAlpha = 0.96; shape(ctx, pts, { fill: c.cur, w: 3.8 * u, n: 4, in: k => {
         pattern(k, i, X(0), X(1), P, u, 1 - e * 0.75);
@@ -91,6 +91,12 @@ export function drawWindow(ctx, x, y, w, h, o = {}) {
       ctx.restore();
     }
     ctx.restore();
+    // 全開：窗簾束在窗框外側
+    if (e > 0.6) for (const s of [-1, 1]) {
+      const k = clamp((e - 0.6) / 0.35), x0 = s < 0 ? P.x - 2.4 * u : P.x + P.w + 2.4 * u, W1 = 11.5 * u * k, y0 = P.y - 5 * u, y1 = P.y + P.h + 3 * u, ym = P.y + P.h * 0.62;
+      shape(ctx, [[x0, y0, 1], [x0 + s * W1, y0, 1], [x0 + s * W1 * 0.95, P.y + P.h * 0.35], [x0 + s * W1 * 0.55, ym], [x0 + s * W1, y1, 1], [x0, y1, 1]], { fill: c.cur, w: 3 * u, n: 4, in: q => { line(q, [[x0 + s * W1 * 0.5, y0], [x0 + s * W1 * 0.4, ym], [x0 + s * W1 * 0.55, y1]], 3 * u, c.dark, 0.6, 1); } });
+      line(ctx, [[x0, ym], [x0 + s * W1 * 0.62, ym]], 4 * u * k, c.hi, 1, 1);
+    }
     // 窗格與窗桿
     if (e < 0.98) { ctx.globalAlpha = 1 - e; line(ctx, [[mid, P.y], [mid, P.y + P.h]], 5 * u, c.frame, 1, 1); ctx.globalAlpha = 1; }
     line(ctx, [[P.x - 2 * u, P.y + 0.5 * u], [P.x + P.w + 2 * u, P.y + 0.5 * u]], 5 * u, INK, 1, 1);
@@ -101,7 +107,7 @@ export function drawWindow(ctx, x, y, w, h, o = {}) {
     // 窗台上的東西會跳
     // 震動線
     if (sh > 0.3) for (const s of [-1, 1]) for (const q of [0.28, 0.5, 0.72]) { const X = s < 0 ? P.x - 9 * u : P.x + P.w + 9 * u, Y = P.y + P.h * q; line(ctx, [[X + s * 2 * u, Y], [X + s * (3 + 6 * sh) * u, Y + (q - 0.5) * 14 * u]], 3.6 * u * sh + 1); }
-    if (o.label !== false) { ctx.font = `900 ${15 * u}px ${FONT}`; const tw = ctx.measureText(c.name).width + 14 * u, X = P.x + 2 * u, Y = P.y - 11 * u; shape(ctx, [[X, Y, 1], [X + tw, Y - 1 * u, 1], [X + tw + 1 * u, Y + 21 * u, 1], [X, Y + 22 * u, 1]], { fill: c.sign, w: 3.4 * u, n: 2 }); ctx.fillStyle = '#fffef8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(c.name, X + tw / 2, Y + 11.4 * u); }
+    if (o.label !== false) { ctx.font = `900 ${15 * u}px ${FONT}`; const tw = ctx.measureText(c.name).width + 14 * u, X = P.x + 2 * u, Y = P.y - (11 + 5 * e) * u; shape(ctx, [[X, Y, 1], [X + tw, Y - 1 * u, 1], [X + tw + 1 * u, Y + 21 * u, 1], [X, Y + 22 * u, 1]], { fill: c.sign, w: 3.4 * u, n: 2 }); ctx.fillStyle = '#fffef8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(c.name, X + tw / 2, Y + 11.4 * u); }
     if (o.looksLeft != null && e < 0.3) for (let k = 0; k < o.looksLeft; k++) { const X = P.x + (18 + k * 27) * u, Y = P.y + P.h - 13 * u; shape(ctx, [[X - 12 * u, Y], [X, Y - 8.4 * u], [X + 12 * u, Y], [X, Y + 8.4 * u]], { fill: '#fffef8', w: 3 * u }); dot(ctx, X + Math.sin(t * 1.7) * 2.4 * u, Y, 4.4 * u, INK); dot(ctx, X + Math.sin(t * 1.7) * 2.4 * u - 1.4 * u, Y - 1.6 * u, 1.4 * u, '#fff'); }
     // 狀聲詞：越吵越大
     const lv = noise > 0.62 ? 2 : noise > 0.28 ? 1 : 0, word = o.word ?? (noise > 0.06 ? WORDS[lv][Math.floor(t * 0.7) % 2] : '');

@@ -4,7 +4,7 @@ import { RULES, ROOMS, objById, reach } from '../data.js';
 import { Tail, Hand } from './tailsim.js';
 
 // 主人推理的準度（調難度只動這裡）
-export const OWNER_SKILL = { fog: 0.3, crumb: 1.0, tail: 8, point: 0.3, photo: 5, heard: 1.1, cat: { 2: -0.7, 3: -0.5, 4: -0.6, 5: -0.4 }, calmTail: 0.33 };
+export const OWNER_SKILL = { fog: 0.3, crumb: 1.0, tail: 8, point: 0.3, photo: 5, heard: 0.6, cat: { 2: -0.4, 3: -0.3, 4: -0.6, 5: -0.4 }, calmTail: 0.33 };
 // cat＝多願意算給貓（依狗的數量，負的＝寧可算給狗）：狗少時貓真的做得多；狗多時貓頂多一件，猜狗比較划算
 
 const inReach = (d, o) => d.room === o.room && reach(d, o) <= RULES.biteRange;
@@ -309,10 +309,11 @@ function ownerKnock(m, v, rng, out) {
   if (m.t >= m.knock) { m.knock = m.t + rng.range(2.5, 7); if (rng.chance(0.6)) out.push({ t: 'knock' }); }
 }
 
+// 電腦主人偷看的本事：guess 越大越常挑錯窗，slow 越大越慢半拍
+export const WATCH = { guess: 1, slow: 1 };
 // 主人只看得到三扇窗在不在震，沒有精確的時間表
 function ownerWatch(b, m, v, rng, out) {
   const f = v.office, hot = f.rooms.map(r => r.hot), loud = Math.max(...hot), busy = hot.indexOf(loud);
-  ownerKnock(m, v, rng, out);
   // 喊完聽到誰的嘴巴沒停：順便記得那時候哪間最吵（人的印象，不一定記得住）
   f.shouts.forEach((s, i) => { if (s.left > 0) for (const id of s.heard) if (!b.mem.heard.some(h => h.i === i && h.id === id)) b.mem.heard.push({ i, id, room: loud > 0.2 && rng.chance(0.75) ? busy : null }); });
 
@@ -326,7 +327,7 @@ function ownerWatch(b, m, v, rng, out) {
   m.from ??= rng.range(3, 14);
   const late = v.left < 6 + f.looks * 5;                      // 再不看就沒機會了
   if (m.t < m.from && !late) return;
-  if (loud > 0.3 && rng.chance(0.3)) m.shoot = { room: busy, at: m.t + rng.range(0.3, 1) };
+  if (loud > 0.3 && rng.chance(0.3)) m.shoot = { room: rng.weighted(hot.map(h => h + WATCH.guess)), at: m.t + rng.range(WATCH.slow, WATCH.slow + 0.9) };   // 三扇窗都在響，不一定挑得準，也不一定來得及
   else if (late && rng.chance(0.15)) m.shoot = { room: rng.weighted(hot.map((h, i) => h + (i === m.last ? 0.1 : 0.4))), at: m.t + rng.range(0.2, 1) };
 }
 

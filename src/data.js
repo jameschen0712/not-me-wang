@@ -41,10 +41,13 @@ export const RULES = {
   time: { leave: 3, mischief: 40, pick: 12, keys: 5, interrogate: 80, truth: 0 /* 依內容長度 */, score: 8 },
   timeQuick: { keys: 4 },       // 快玩時改用這些長度（其餘同 time）
   timeOf: (mode, phase) => (mode === 'quick' && RULES.timeQuick[phase]) || RULES.time[phase] || 0,
-  // 真相階段：抓錯或漏抓幾秒、抓對狗幾秒、真的是貓且判貓幾秒、最後的故事頁幾秒（沒故事就沒有）、什麼都沒壞時幾秒
-  truthMiss: 5.5, truthHit: 4.5, truthCat: 2.5, truthStory: 5, truthEmpty: 3,
+  // 真相階段：沒問過的幾秒；問過的看結果：抓錯或漏抓、抓對狗、真的是貓且判貓；最後的故事頁（沒故事就沒有）、什麼都沒壞時
+  truthQuick: 3, truthMiss: 5.5, truthHit: 4.5, truthCat: 2.5, truthStory: 4, truthEmpty: 3,
   points: [1, 2, 3],            // 第 n 級值 n 塊點心
   looks: 2, camWarn: 0.7, camOn: 2.5,
+  // 動靜：東西自己的 noise 再乘上這個倍數（狗少就調大聲，平均每局 12～16 次）；貓沒事也會弄出聲音，平均幾秒一次
+  noiseScale: players => ({ 3: 5, 4: 3.6, 5: 2.8, 6: 2.3 })[players] ?? 3, catNoiseEvery: 9,
+  wagBig: 0.45, wagLead: 0.1,   // 尾巴平均晃到多少算「晃很大」；第一名要比第二名多多少才點名
   // 喊話「不准咬！」：每局幾次、反應時間、定格檢查、兩次間隔、最後幾秒不能喊、喊完幾秒內回來咬同一樣可接續進度
   shouts: 2, shoutWarn: 0.9, shoutFreeze: 1.6, shoutGap: 6, shoutLastCall: 4, shoutGrace: 2,
   asks: 3, asksFor: (mode, players) => (mode === 'quick' && players >= 5 ? 4 : 3),   // 一局問幾次；只玩審問人多時線索少，多給一次

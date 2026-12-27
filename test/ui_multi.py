@@ -48,7 +48,7 @@ with Rig() as R:
             host.evaluate('__test.speed(0.35)'); own.locator('.ev').nth(q).click(); T(own, 'ask').click(); 
             for d in dogs: until(d, "v.court.ask&&v.court.ask.stage==='react'")
             for i, d in enumerate(dogs): d.locator('.slot:not(.me)').nth(i % 3).click(); 
-            b = T(dogs[0], 'bark').bounding_box(); dogs[0].mouse.move(b['x'] + 30, b['y'] + b['height'] - 20); dogs[0].mouse.down(); host.wait_for_timeout(500); snap(f'{rnd}-react{q}'); dogs[0].mouse.up()
+            b = T(dogs[0], 'bark').bounding_box(); dogs[0].mouse.move(b['x'] + 30, b['y'] + b['height'] - 20); dogs[0].mouse.down(); host.wait_for_timeout(500); snap(f'{rnd}-react{q}'); dogs[0].mouse.up(); assert own.locator('.bet').count() == 0, '主人看得到賭注就洩密了'; assert all(d.locator('.bet').count() == 3 for d in dogs)
             until(own, "v.court.ask&&v.court.ask.stage==='reveal'"); host.wait_for_timeout(900); snap(f'{rnd}-reveal{q}'); host.evaluate('__test.speed(1)'); until(own, '!v.court.ask'); host.wait_for_timeout(900)
         own.locator('.ev').nth(0).click(); own.locator('.slot').nth(0).click(); own.wait_for_timeout(900); snap(f'{rnd}-verdict'); T(own, 'submit').click()
         for p in P: until(p, "v.phase==='truth'")

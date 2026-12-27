@@ -4,7 +4,7 @@ import { DOGS, ROOMS, OBJECTS, RULES, objById, dogById, reach } from '../data.js
 import { hashSeed, makeRng } from './rng.js';
 import { newCat, stepCat } from './cat.js';
 import { newStats, pickAwards } from './awards.js';
-import { pickStory } from './story.js';
+import { pickStory, spice } from './story.js';
 import { createBrain, think } from './bots.js';
 import { Tail } from './tailsim.js';
 
@@ -99,7 +99,7 @@ export class Game {
     for (const p of this.players) { p.cone = p.nextCone && p.id !== this.ownerId; p.nextCone = false; }
     this.defs = this._drawObjects();                        // 這局的六樣，順序固定：客廳左右、廚房左右、臥室左右
     this.objects = new Map(this.defs.map(o => [o.id, { id: o.id, owner: null, level: 0, prog: new Map(), lastUp: 0 }]));
-    this.noises = []; this.photos = []; this.shot = null; this.shotRank = -1; this.cam = null;
+    this.noises = []; this.photos = []; this.cam = null;
     this.looks = this.mode === 'full' ? RULES.looks : 0;
     this.shoutsLeft = this.mode === 'full' ? RULES.shouts : 0; this.shout = null; this.shouts = []; this.shoutAt = -99;
     this.frames = []; this.log = []; this.asksLeft = RULES.asksFor(this.mode, this.players.length); this.ask = null; this.assign = {};
@@ -141,7 +141,7 @@ export class Game {
     if (phase === 'keys') {
       // 提早結束時貓還沒輪到：補做一件，主人才不能一口咬定全是狗
       if (this.mode === 'quick' && !this.cat.broken && this.cat.plan.length) this._catPick();
-      this._keepShot(); this.shout = null; this.cat.job = null; this.cat.act = 'sit';
+      this.cam = null; this.shout = null; this.cat.job = null; this.cat.act = 'sit';
       // 沒咬滿第 1 級的不算數
       for (const o of this.objects.values()) { if (!o.level) o.owner = null; o.prog.clear(); }
     } else if (phase === 'interrogate') {
@@ -254,7 +254,9 @@ export class Game {
       }
       case 'cam': {
         if (!owner || ph !== 'mischief' || this.looks < 1 || this.cam || !Number.isInteger(m.room) || !ROOMS[m.room]) return;
-        this.looks--; this.cam = { room: m.room, state: 'warn', t: 0 }; this.shot = null; this.shotRank = -1;
+        this.looks--; this.cam = { room: m.room, state: 'warn', t: 0 };
+        // 點窗的瞬間就拍下來，狗還來不及裝乖；之後內容不再變，連線端每張只要送一次
+        this.photos.push({ kind: 'snap', room: m.room, at: r1(this.t), ...this._roomShot(m.room) });
         return this._emitAll({ e: 'camWarn', room: m.room });
       }
       case 'shout': {
@@ -265,7 +267,7 @@ export class Game {
         return this._emitAll({ e: 'shout' });
       }
       case 'knock':                                            // 純氣氛：敲門嚇狗，沒有規則效果
-        if (!owner || !(ph === 'pick' || ph === 'mischief' || (ph === 'keys' && this.mode === 'full')) || this.now - this.knockAt < RULES.knockGap) return;
+        if (!owner || !(ph === 'pick' || (ph === 'keys' && this.mode === 'full')) || this.now - this.knockAt < RULES.knockGap) return;
         this.knockAt = this.now;
         return this._emitAll({ e: 'knock' });
       case 'ask': {
@@ -375,7 +377,7 @@ export class Game {
     this._slide(d, def);
     if (d.slide.t < 1) return;                              // 站定了才開始算進度
     if ((d.chewT -= STEP) <= 0) { d.chewT = 0.45; this._emitRoom(def.room, { e: 'chew', objId: o.id }); }
-    if (this.rng.chance(def.noise[o.level] * STEP)) this._noise(def.room);
+    if (this.rng.chance(def.noise[o.level] * RULES.noiseScale(this.players.length) * STEP)) this._noise(def.room);
     const pr = (o.prog.get(d.id) ?? 0) + STEP / def.lv[o.level];
     if (pr < 1 - 1e-9) { o.prog.set(d.id, pr); return; }
     this._levelUp(o, d);
@@ -477,6 +479,7 @@ export class Game {
   }
 
   _stepCat() {
+    if (this.rng.chance(STEP / RULES.catNoiseEvery)) this._noise(this.cat.room);   // 貓走來走去也會撞倒東西
     stepCat(this.cat, STEP, {
       t: this.t, rng: this.rng, objects: this.objects,
       near: o => { for (const d of this.dogs.values()) if (d.room === o.room && Math.abs(d.x - o.x) < 16) return true; return false; },
@@ -490,17 +493,8 @@ export class Game {
     c.t += STEP;
     if (c.state === 'warn' && c.t >= RULES.camWarn - 1e-9) { c.state = 'on'; c.t = 0; for (const d of this.dogs.values()) if (d.act === 'sit') this.byId.get(d.id).stats.sat++; this._emitAll({ e: 'camOn', room: c.room }); }
     if (c.state !== 'on') return;
-    // 照片留下這 3 秒裡最精彩的一格（正在咬的狗最多）
-    const live = this._roomShot(c.room);
-    const rank = live.dogs.reduce((s, d) => s + (d.act === 'bite' ? 10 : d.act === 'walk' ? 1 : 0), 0) + (live.cat?.act === 'swipe' ? 5 : 0);
-    if (rank > this.shotRank) {
-      this.shotRank = rank; this.shot = { room: c.room, at: r1(this.t), dogs: live.dogs, cat: live.cat, objects: live.objects };
-    }
-    if (c.t >= RULES.camOn - 1e-9) this._keepShot();
+    if (c.t >= RULES.camOn - 1e-9) this.cam = null;
   }
-
-  // 直播結束才沖洗照片：進了 photos 之後內容不再變，連線端每張只要送一次
-  _keepShot() { if (this.shot) this.photos.push(this.shot); this.shot = null; this.cam = null; }
 
   // 監視器看得到的東西：只有這間房，且不含「誰咬的」
   _roomShot(room) {
@@ -593,7 +587,10 @@ export class Game {
         if (d.point && d.point !== o.owner) p.stats.lies++;
         else if (d.point && o.owner !== 'cat') p.stats.snitch++;
       }
-      this.log.push({ objId: a.objId, points, tails });
+      const rec = { objId: a.objId, points, tails }; this.log.push(rec);
+      // 揭曉加碼：晃最大的那隻夠大、又明顯贏過第二名才點名（不管真兇是不是牠）
+      const wag = Object.entries(tails).sort((x, y) => y[1] - x[1]), big = wag[0][1] >= RULES.wagBig, clear = wag[0][1] - (wag[1]?.[1] ?? 0) >= RULES.wagLead - 1e-9;
+      a.guilty = { id: big && clear ? wag[0][0] : null, tie: big && !clear }; rec.guilty = a.guilty;
       a.stage = 'reveal'; a.left = RULES.askReveal;
       this._emitAll({ e: 'reveal' });
     } else if (a.left <= 1e-9) {
@@ -617,14 +614,15 @@ export class Game {
   _settle() {
     const items = this._broken().map(o => {
       const accused = this.assign[o.id] ?? 'cat', hit = accused === o.owner, it = { objId: o.id, level: o.level, culprit: o.owner, accused, hit };
-      it.dur = !hit ? RULES.truthMiss : o.owner === 'cat' ? RULES.truthCat : RULES.truthHit;
       const asks = this.log.filter(l => l.objId === o.id);
+      it.asked = asks.length > 0;
+      it.dur = !it.asked ? RULES.truthQuick : !hit ? RULES.truthMiss : o.owner === 'cat' ? RULES.truthCat : RULES.truthHit;
       if (asks.length) it.points = Object.assign({}, ...asks.map(l => l.points));   // 同一件問兩次：以最後指的為準
       it.believed = Object.keys(it.points ?? {}).filter(id => it.points[id] === accused);
       it.tricked = hit ? [] : it.believed.slice();            // 主人信了、但其實是假話
       it.clip = this._clip(o);
       return it;
-    }).sort((a, b) => a.dur - b.dur || a.level - b.level);  // 小事先播，冤案壓軸
+    }).sort((a, b) => a.asked - b.asked || spice(a) - spice(b));   // 沒問過的先快快播完，最精彩的壓軸
     let at = 0; for (const it of items) { it.at = r2(at); at += it.dur; }
     const betrayals = items.flatMap(i => Object.entries(i.points ?? {}).filter(([from, to]) => i.culprit !== 'cat' && from !== i.culprit && to === i.culprit).map(([from, to]) => ({ from, to, objId: i.objId })));
     const own = this.byId.get(this.ownerId);
@@ -653,7 +651,7 @@ export class Game {
       round: this.round, ownerId: this.ownerId, results, ownerGain: seized, betrayals, story,
       items: items.map(({ clip, ...r }) => r), bites: Object.fromEntries(results.map(r => [r.id, items.filter(i => i.culprit === r.id).length])),
       idle: Object.fromEntries([...this.dogs.values()].map(d => [d.id, d.idle])),
-      log: this.log, shouts: this.shouts.map(s => s.heard.length), photoBite: this.photos.some(p => p.dogs.some(d => d.act === 'bite')),
+      log: this.log, shouts: this.shouts.map(s => s.heard.length), noises: this.noises.length, truthLen: this.truth.storyAt + (story ? RULES.truthStory : 0), named: this.log.map(l => l.guilty), photoBite: this.photos.some(p => p.dogs.some(d => d.act === 'bite')),
     });
   }
 
@@ -743,7 +741,8 @@ export class Game {
       shouts: this.shouts.map((s, i) => ({ at: s.at, heard: s.heard.slice(), left: this.shout && i === this.shouts.length - 1 ? r2(this._shoutLeft() + (this.shout.state === 'warn' ? RULES.shoutFreeze : 0)) : 0 })),
       shoutsLeft: this.shoutsLeft, shoutWait: r2(this._shoutWait()),
       cam: c ? { room: c.room, state: c.state } : null,
-      live: c?.state === 'on' ? { room: c.room, ...this._roomShot(c.room) } : null,
+      // 點下去先看到定格的那一瞬間（snap，亮燈前 0.7 秒也停在這格），亮燈後才是直播
+      live: c ? (snap => ({ room: c.room, ...(c.state === 'on' ? this._roomShot(c.room) : { dogs: snap.dogs, cat: snap.cat, objects: snap.objects }), snap }))(this.photos[this.photos.length - 1]) : null,
       photos: this.photos.slice(),
     };
   }
@@ -757,7 +756,7 @@ export class Game {
         barkAt: r2(d.barkAt), loud: r2(d.loud), pitch: r2(d.pitch), tail: r2(d.tail),
         point: reveal || d.id === pid ? d.point : null, pointed: d.point !== null,
       })),
-      asksLeft: this.asksLeft, ask: a ? { objId: a.objId, stage: a.stage, left: r2(Math.max(0, a.left)), total: a.total, first: a.first } : null,
+      asksLeft: this.asksLeft, ask: a ? { objId: a.objId, stage: a.stage, left: r2(Math.max(0, a.left)), total: a.total, first: a.first, ...(reveal ? { guilty: { ...a.guilty } } : {}) } : null,
       log: this.log.map(l => ({ objId: l.objId, points: { ...l.points }, tails: { ...l.tails } })),
       photos: this.photos.slice(), heard: [...new Set(this.shouts.flatMap(s => s.heard))], assign: { ...this.assign },
       canJudge: pid === this.ownerId && this._canJudge(), max: RULES.maxAccuse,

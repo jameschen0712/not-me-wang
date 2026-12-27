@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, STEP } from '../src/engine/engine.js';
 import { DOGS, OBJECTS, RULES, objById } from '../src/data.js';
-import { pickStory } from '../src/engine/story.js';
+import { pickStory, spice } from '../src/engine/story.js';
 import { hashSeed, makeRng } from '../src/engine/rng.js';
 
 const mk = (n = 4, o = {}) => new Game({ mode: 'full', seed: 5, players: DOGS.slice(0, n).map((d, i) => ({ id: 'p' + i, name: d.name, dog: d.id, bot: !!o.bots, mic: true })), ...o });
@@ -115,27 +115,29 @@ test('開咬站位：影片、照片、直播裡正在咬的狗和貓，一定�
   const xs = ['p1', 'p2', 'p3'].map(i => g.dogs.get(i).x); assert.equal(new Set(xs.map(Math.round)).size, 3); assert.ok(xs[0] > 30 && xs[1] < 30);
 });
 
-test('敲門：挑東西、拆家、完整版鑰匙響時可敲，1 秒一次，大家都聽到、沒有別的影響', () => {
-  for (const [mode, ph] of [['quick', 'pick'], ['full', 'mischief'], ['full', 'keys']]) {
-    const g = mk(4, { mode }); until(g, 'leave'); g.input('p0', { t: 'knock' }); until(g, ph); for (const p of g.players) g.drainEvents(p.id); noCat(g); const a = JSON.stringify(g.viewFor('p1'));
+test('敲門：挑東西、完整版鑰匙響時可敲（拆家時不行），1 秒一次，大家都聽到、沒有別的影響', () => {
+  for (const [mode, ph] of [['quick', 'pick'], ['full', 'keys']]) {
+    const g = mk(4, { mode }); until(g, 'leave'); g.input('p0', { t: 'knock' }); if (mode === 'full') { until(g, 'mischief'); g.drainEvents('p1'); g.input('p0', { t: 'knock' }); assert.ok(!g.drainEvents('p1').some(e => e.e === 'knock')); } until(g, ph); for (const p of g.players) g.drainEvents(p.id); noCat(g); const a = JSON.stringify(g.viewFor('p1'));
     g.input('p1', { t: 'knock' }); g.input('p0', { t: 'knock' }); g.input('p0', { t: 'knock' }); assert.equal(JSON.stringify(g.viewFor('p1')), a);
     for (const p of g.players) assert.deepEqual(g.drainEvents(p.id), [{ e: 'knock' }]); g.tick(1.1); g.input('p0', { t: 'knock' }); assert.equal(g.drainEvents('p2').filter(e => e.e === 'knock').length, 1);
   }
   const q = mk(4, { mode: 'quick' }), len = {}; for (const ph of ['leave', 'pick', 'keys']) { until(q, ph); len[ph] = q.total; } assert.deepEqual(len, { leave: 3, pick: 12, keys: 4 });
 });
 
-test('監視器：每局兩次、預告 0.7 秒、直播 2.5 秒、留兩張照片、只看得到那間房、不動的坐好', () => {
+test('監視器：每局兩次、點下瞬間就拍、預告 0.7 秒、直播 2.5 秒、只看得到那間房、不動的坐好', () => {
   const g = mischief(5); const a = put(g, 'p1', 'cake'), b = g.dogs.get('p2'), c = put(g, 'p3', 'sofa'); b.room = 1; b.x = 60; b.y = 20;
   g.input('p1', { t: 'cam', room: 1 }); assert.equal(g.cam, null);          // 狗不能用
   for (const room of [-1, 3, 1.5, 'x', null]) g.input('p0', { t: 'cam', room }); assert.equal(g.cam, null);
-  g.input('p1', { t: 'bite', on: true }); g.input('p0', { t: 'cam', room: 1 });
-  g.tick(0.5); let o = g.viewFor('p0').office; assert.equal(o.cam.state, 'warn'); assert.equal(o.live, null); assert.equal(o.looks, 1); assert.deepEqual(o.photos, []);
+  g.input('p1', { t: 'bite', on: true }); g.tick(0.5); g.input('p0', { t: 'cam', room: 1 });
+  g.tick(0.5); let o = g.viewFor('p0').office; assert.equal(o.cam.state, 'warn'); assert.equal(o.looks, 1); assert.equal(o.photos.length, 1); const first = JSON.stringify(o.photos[0]); assert.equal(o.photos[0].kind, 'snap'); assert.equal(o.photos[0].room, 1); assert.equal(o.photos[0].dogs.find(d => d.id === 'p1').act, 'bite');
+  assert.deepEqual(o.live.snap, o.photos[0]); assert.deepEqual(o.live.dogs, o.photos[0].dogs);          // 亮燈前停在那一格
+  g.input('p1', { t: 'bite', on: false });
   assert.equal(g.viewFor('p2').house.cam.state, 'warn');
   g.tick(0.4); o = g.viewFor('p0').office; assert.equal(o.live.room, 1);
-  assert.ok(!o.live.dogs.some(d => d.id === 'p3')); assert.equal(o.live.dogs.find(d => d.id === 'p1').act, 'bite'); assert.equal(o.live.dogs.find(d => d.id === 'p2').act, 'sit');
-  g.tick(1.5); assert.ok(g.viewFor('p0').office.live); assert.equal(g.viewFor('p0').office.photos.length, 0);
+  assert.ok(!o.live.dogs.some(d => d.id === 'p3')); assert.equal(o.live.dogs.find(d => d.id === 'p1').act, 'sit'); assert.equal(o.live.dogs.find(d => d.id === 'p2').act, 'sit');
+  g.tick(1.5); assert.ok(g.viewFor('p0').office.live); assert.equal(JSON.stringify(g.viewFor('p0').office.live.snap), first);
   g.tick(1.2); o = g.viewFor('p0').office; assert.equal(o.live, null); assert.equal(o.cam, null);
-  assert.equal(o.photos.length, 1); const first = JSON.stringify(o.photos[0]); assert.equal(o.photos[0].room, 1); assert.equal(o.photos[0].dogs.find(d => d.id === 'p1').act, 'bite');
+  assert.equal(o.photos.length, 1); assert.equal(JSON.stringify(o.photos[0]), first);
   g.input('p0', { t: 'cam', room: 0 }); assert.equal(g.cam.room, 0); g.tick(3.5); o = g.viewFor('p0').office; assert.equal(o.looks, 0); assert.equal(o.photos.length, 2); assert.equal(JSON.stringify(o.photos[0]), first); assert.equal(o.photos[1].room, 0);
   g.input('p0', { t: 'cam', room: 2 }); assert.equal(g.cam, null); assert.ok(a && c);
 });
@@ -306,6 +308,17 @@ test('問到一半時間到：等揭曉完，自動判決', () => {
   const g = court(g => give(g, 'cake', 'p1', 2)); g.input('p0', { t: 'assign', objId: 'cake', to: 'p1' }); g.tick(74); g.input('p0', { t: 'ask', objId: 'cake' }); g.tick(10); assert.equal(g.phase, 'interrogate'); assert.equal(g.viewFor('p0').left, 0); g.tick(2.5); assert.equal(g.phase, 'truth'); assert.equal(g.truth.items[0].accused, 'p1');
 });
 
+test('揭曉點名：晃最大又明顯贏過第二名才點，太接近就說不相上下，都不大就不點', () => {
+  const run = (a, b, c) => { const g = court(g => give(g, 'cake', 'p1', 2)); g.input('p0', { t: 'ask', objId: 'cake' }); assert.ok(!('guilty' in g.viewFor('p0').court.ask));
+    for (let i = 0; i < 91; i++) { ['p1', 'p2', 'p3'].forEach((id, k) => g.input(id, { t: 'tail', v: [a, b, c][k] })); g.tick(0.1); } assert.equal(g.ask.stage, 'reveal'); return g.viewFor('p2').court.ask.guilty; };
+  assert.deepEqual(run(0.2, 0.7, 0.3), { id: 'p2', tie: false }); assert.deepEqual(run(0.65, 0.7, 0.3), { id: null, tie: true }); assert.deepEqual(run(0.2, 0.4, 0.1), { id: null, tie: false });
+});
+
+test('動靜：平均每局 12～16 次左右，貓也會吵', () => {
+  for (const n of [3, 4, 5, 6]) { let sum = 0; for (let seed = 1; seed <= 12; seed++) { const g = mk(n, { bots: true, seed }); while (!g.done) g.tick(5); sum += g.history.reduce((s, r) => s + r.noises, 0) / n / 12; } assert.ok(sum > 11.5 && sum < 17.5, `${n} 人 ${sum}`); }
+  const g = mischief(); g.tick(39); assert.ok(g.noises.length >= 1);        // 狗都不動，貓還是會弄出聲音
+});
+
 test('一直不回報尾巴，引擎會自己讓牠晃', () => {
   const g = court(g => give(g, 'cake', 'p1', 2)); g.input('p0', { t: 'ask', objId: 'cake' }); g.tick(9.2);
   const t = g.log[0].tails; assert.ok(t.p1 > t.p2 && t.p2 > 0.1);
@@ -334,14 +347,15 @@ test('判決：每隻最多 2 件、沒選算貓；只沒收說中的那件；�
 
 test('什麼都沒壞：跳過審問直接看真相', () => { const g = mischief(); until(g, 'truth', 90); assert.equal(g.truth.items.length, 0); assert.equal(g.truth.story, null); assert.equal(g.viewFor('p0').total, RULES.truthEmpty); });
 
-test('真相時間表：每件依結果長短接著播；故事頁在最後', () => {
+test('真相時間表：沒問過的先播、各 3 秒；問過的看結果；最精彩的壓軸；故事頁在最後', () => {
   for (let seed = 1; seed <= 30; seed++) {
     const g = mk(3 + seed % 4, { bots: true, seed, mode: seed % 2 ? 'full' : 'quick' }); until(g, 'truth'); const t = g.viewFor('p0').truth; let at = 0;
     for (const i of t.items) {
-      assert.ok(Math.abs(i.at - at) < 0.02); assert.equal(i.dur, i.accused !== i.culprit ? 5.5 : i.culprit === 'cat' ? 2.5 : 4.5); at += i.dur;
+      assert.ok(Math.abs(i.at - at) < 0.02); assert.equal(i.asked, 'points' in i); assert.equal(i.dur, !i.asked ? 3 : i.accused !== i.culprit ? 5.5 : i.culprit === 'cat' ? 2.5 : 4.5); at += i.dur;
       assert.equal('points' in i, g.log.some(l => l.objId === i.objId)); assert.deepEqual(i.believed, Object.keys(i.points ?? {}).filter(d => i.points[d] === i.accused)); assert.deepEqual(i.tricked, i.accused === i.culprit ? [] : i.believed);
     }
-    assert.ok(Math.abs(t.storyAt - at) < 0.02); assert.ok(Math.abs(g.viewFor('p0').total - (at + (t.story ? 5 : 0))) < 0.02);
+    const order = t.items.map(i => i.asked ? 1 + spice(i) : 0); assert.deepEqual(order, order.slice().sort((a, b) => a - b));
+    assert.ok(Math.abs(t.storyAt - at) < 0.02); assert.ok(Math.abs(g.viewFor('p0').total - (at + (t.story ? RULES.truthStory : 0))) < 0.02);
     for (const r of t.results) { assert.equal(r.gain, r.kept + r.believed + r.framed); assert.equal(r.tricked, t.items.filter(i => i.tricked.includes(r.id)).length); assert.equal(r.believed, t.items.filter(i => i.believed.includes(r.id)).length + r.tricked); assert.equal(r.framed, 0); assert.equal(r.lost, t.items.filter(i => i.culprit === r.id && i.hit).reduce((s, i) => s + i.level, 0)); }
     assert.equal(t.seized, t.results.reduce((s, r) => s + r.lost, 0));
   }

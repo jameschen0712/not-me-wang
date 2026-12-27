@@ -2,7 +2,7 @@
 import { h, canvas, begin, cls, text, clamp, lerp, icon, css } from './dom.js'
 import { Shell } from './shell.js'
 import { RULES, reach as gap, ROOMS, objById, dogById, CRUMBS } from '../data.js'
-import { paintRoom, pos, Smooth } from './scene.js'
+import { paintRoom, pos, Smooth, dogTop } from './scene.js'
 import { drawTreat, badge, objTop } from './bits.js'
 import { drawOwnerHand, drawBehindDoor, ART } from './deps.js'
 import { label, fatText, FONT } from './type.js'
@@ -65,12 +65,12 @@ export class House extends Shell {
   layout(w, H) {
     const tall = H > w * 1.02, g = 5
     if (tall) { const ctl = clamp(H * 0.16, 116, 128), rh = Math.min((H - ctl - g * 2) / 3, w * 0.7); return ROOMS.map((_, i) => ({ x: 0, y: i * (rh + g), w, h: rh })) }
-    const touch = matchMedia('(pointer: coarse)').matches, rw = (w - g * 2) / 3, rh = Math.min(touch ? H : H - 104, rw * 1.36); const y = Math.max(0, (H - (touch ? 0 : 104) - rh) / 2)
+    const touch = matchMedia('(pointer: coarse)').matches, rw = (w - g * 2) / 3, rh = Math.min(touch ? H : H - 104, rw * 1.05); const y = Math.max(0, (H - (touch ? 0 : 104) - rh) / 2)
     return ROOMS.map((_, i) => ({ x: i * (rw + g), y, w: rw, h: rh }))
   }
   event(e, app) {
     const v = app.session.view, now = app.t
-    if (e.e === 'knock') { sfx('knock'); app.shake(20); app.buzz(120); this.flash = { m: '咚咚！主人在敲門！', at: now, tone: 'bad' }; this.knock = now }
+    if (e.e === 'knock') { sfx('knock'); app.shake(9); app.buzz(60); this.knock = now }
     else if (e.e === 'level') { const o = objById[e.objId]; this.fx.push({ k: 'level', o, at: now, mine: e.id === v.me.id, lv: e.level }); if (e.id === v.me.id) { sfx('level', { level: e.level }); app.shake(4) } }
     else if (e.e === 'chew') { sfx('chew', { obj: e.objId, level: (v.house && v.house.objects.find(o => o.id === e.objId) || {}).level || 0 }); this.fx.push({ k: 'chew', o: objById[e.objId], at: now }) }
     else if (e.e === 'noTarget') { sfx('deny'); this.flash = { m: '這間沒得咬了，換一間', at: now } }
@@ -102,7 +102,7 @@ export class House extends Shell {
     else if (left < 12) this.say('主人快回來了！')
     else if (near.in) this.say(near.lv ? `按住「咬」，把${near.d.name}咬得更爛` : `按住「咬」，咬${near.d.name}`)
     else this.say(sv.crumbs.length && Math.floor(t / 3) % 2 ? '臉上有碎屑！碰別的狗就能蹭過去' : '按住「咬」，狗會自己過去')
-    const kn = !sh && !here && t - (this.knock ?? -9) < 0.9; cls(this.alarm, 'on', !!here || !!sh || kn); if (kn) { css(this.alarm, 'top', '34%'); text(this.alarm, '咚咚！') } cls(this.alarm, 'live', sh ? sh.heard : here && cam.state === 'on'); if (sh) text(this.alarm, sh.heard ? '嘴巴沒停！' : '不准咬！'); else if (here) text(this.alarm, cam.state === 'warn' ? '裝乖！' : '不准動！')
+    cls(this.alarm, 'on', !!here || !!sh); cls(this.alarm, 'live', sh ? sh.heard : here && cam.state === 'on'); if (sh) text(this.alarm, sh.heard ? '嘴巴沒停！' : '不准咬！'); else if (here) text(this.alarm, cam.state === 'warn' ? '裝乖！' : '不准動！')
     cls(this.biteB, 'ready', !!near && !here && !sh); cls(this.biteB, 'hide', keys)
     const pts = hs.objects.reduce((a, o) => a + (o.owner === me.id && o.level ? RULES.points[o.level - 1] : 0), 0)
     if (this._pts !== pts) { if (this._pts != null) { this.treat.parentNode.classList.remove('bump'); void this.treat.offsetWidth; this.treat.parentNode.classList.add('bump') } this._pts = pts; this.treat.textContent = pts }
@@ -119,7 +119,7 @@ export class House extends Shell {
       const hot = near && near.d.room === i ? near : null
       paintRoom(ctx, i, r.x, r.y, r.w, r.h, { objects: hs.objects.map(o => ({ ...o, shake: chew[o.id] || 0 })), dogs: dogs.filter(d => d.room === i), cat: ct }, t, {
         names: H > w * 1.02 ? 'me' : true, under: (ob, d, p) => { if (hot && hot.id === ob.id) glow(ctx, p, t, hot.in || this.bite ? 1 : 0.45) },
-        over: (c, W, Hh) => this.over(c, i, W, Hh, hs, v, t, near, me, cam) })
+        over: (c, W, Hh) => this.over(c, i, W, Hh, hs, v, t, near, me, cam, dogs) })
     })
     if (sh) { const k = t - (this.yell || t), tall = H > w * 1.02, x = w * (tall ? 0.5 : me.room === 1 ? 0.17 : 0.5), shout = ART['drawShout']; ctx.fillStyle = `rgba(226,59,59,${sh.heard ? 0.34 : 0.2})`; ctx.fillRect(0, 0, w, H)
       if (shout) { const W = Math.min(w * (tall ? 0.94 : 0.34), H * 0.7), low = tall && me.room === 0; const hh = W * 1.34; ctx.globalAlpha = k > 0.9 ? clamp(1 - (k - 0.9) * 3, 0.28, 1) : 1; shout(ctx, x, tall ? (low ? H - hh / 2 : Math.min(H * 0.5, hh / 2 + 4)) : H * 0.42, W, { t, k: Math.min(1, k / 0.45) }); ctx.globalAlpha = 1 } else drawOwnerHand(ctx, x, H * 0.3 - (1 - Math.min(1, k * 6)) * H * 0.5, Math.min(w * 0.6, H * 0.42), { t, pose: 'stop' })
@@ -134,7 +134,7 @@ export class House extends Shell {
   // 跟引擎同一套規則：同房間最近的、沒主人或自己的、還沒咬到底的東西
   prey(d, hs, meId) { let b = null, k = 1e9; for (const o of hs.objects) { const q = objById[o.id]; if (q.room !== d.room || o.level >= 3 || (o.owner != null && o.owner !== meId)) continue; const g = gap(d, q); if (g < k) { k = g; b = q } } return b }
   near(me, hs) { const d = this.prey(me, hs, me.id); if (!d) return null; const o = hs.objects.find(q => q.id === d.id); return { id: d.id, d, lv: o.level, in: gap(me, d) <= RULES.biteRange } }
-  over(ctx, i, W, H, hs, v, t, near, me, cam) {
+  over(ctx, i, W, H, hs, v, t, near, me, cam, dogs) {
     // 房間名稱與出口
     ctx.save(); ctx.textBaseline = 'middle'; const big = clamp(W / 330, 1, 1.45); label(ctx, ROOMS[i].name, 22 + 13 * big, 5 + 13 * big, 13 * big, { bg: 'rgba(42,32,37,.72)' })
     const door = (x, txt, dir) => { const y = pos(i, 50, 24, W, H).py; ctx.font = `800 12px ${FONT}`; const tw = ctx.measureText(txt).width, bw = tw + 26, X = dir > 0 ? W - bw : 0; ctx.fillStyle = 'rgba(255,248,234,.92)'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 2
@@ -142,7 +142,9 @@ export class House extends Shell {
     if (me.room === i) { if (i < 2) door(W, ROOMS[i + 1].name, 1); if (i > 0) door(0, ROOMS[i - 1].name, -1) }
     // 誰咬的（狗都在現場，看得到）
     for (const o of hs.objects) { const d = objById[o.id]; if (d.room !== i) continue; const p = pos(i, d.x, d.y, W, H), hot = near && near.id === o.id
-      const y = Math.max(26, p.py - objTop(o.id, o.level) * p.scale - 14)
+      // 圈圈和徽章放在物品與旁邊狗頭的上方，不蓋住臉
+      let top = p.py - objTop(o.id, o.level) * p.scale; for (const q of dogs) if (q.room === i && q._p && Math.abs(q._p.px - p.px) < 62 * p.scale + 20) top = Math.min(top, q._p.py - dogTop(q.dog, q.act) * q._p.scale - (q.me ? 26 : 0))
+      const y = Math.max(28, top - 18)
       if (hot && (near.in || o.prog > 0)) ring(ctx, p.px, y, o, t, me, big)
       else if (o.level) { const own = o.owner === 'cat' ? null : v.players.find(q => q.id === o.owner); token(ctx, p.px, y, own, o.level, t, own && own.id === me.id) }
       else if (o.prog > 0) ring(ctx, p.px, y, o, t, me, 0.62 * big)

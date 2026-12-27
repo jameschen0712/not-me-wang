@@ -17,13 +17,15 @@ export function runMatch(n, mode, seed) {
 // 一組（人數＋模式）的所有平衡數字
 export function stats(n, mode, N, from = 1) {
   const s = { N, rounds: 0, dogs: 0, items: 0, hits: 0, by: {}, broken: 0, cat: 0, all6: 0, net: 0, parts: { kept: 0, believed: 0, framed: 0 }, lost: 0, zero: 0, zero2: 0, pairs: 0, own: 0, blank: 0, idle: 0, time: 0,
-    asked: 0, major: 0, majorOk: 0, snitch: 0, points: 0, photo: 0, shoutN: 0, shoutHeard: 0, lv: 0, story: {}, inc: {}, win: Array(n).fill(0), streak: 0, titles: {}, perObj: {}, roundTime: {} };
+    asked: 0, major: 0, majorOk: 0, snitch: 0, points: 0, photo: 0, shoutN: 0, shoutHeard: 0, lv: 0, story: {}, inc: {}, win: Array(n).fill(0), streak: 0, titles: {}, perObj: {}, noise: 0, truthLen: 0, named: 0, namedOk: 0, tie: 0 };
   const inc = (k, v) => { const c = s.inc[k] ??= [0, 0]; c[0] += v; c[1]++; };
   for (let k = 0; k < N; k++) {
     const g = runMatch(n, mode, k + from); s.time += g.now;
     const zeros = {}, worst = {};
     for (const r of g.history) {
       s.rounds++; s.broken += r.items.length; s.all6 += r.items.length === 6; s.cat += r.items.filter(i => i.culprit === 'cat').length; s.own += r.ownerGain; s.blank += !r.ownerGain; s.photo += r.photoBite;
+      s.noise += r.noises; s.truthLen += r.truthLen;
+      for (const l of r.log) { const g = l.guilty, c = r.items.find(i => i.objId === l.objId).culprit; if (g.id) { s.named++; s.namedOk += g.id === c; } s.tie += g.tie; }
       for (const h of r.shouts) { s.shoutN++; s.shoutHeard += h; }
       s.story[r.story?.k ?? '無'] = (s.story[r.story?.k ?? '無'] ?? 0) + 1; s.snitch += r.betrayals.length;
       for (const i of r.items) {
@@ -56,6 +58,7 @@ if (process.argv[1]?.endsWith('sim.mjs')) for (const mode of which === 'both' ? 
     console.log(`  被說中過的狗：咬 1/2/3 件 ${[1, 2, 3].map(b => pct(...(s.by[b] ?? [0, 0]))).join(' ')}｜主人空手 ${pct(s.blank, s.rounds)}`);
     console.log(`  多數指同一個時指對 ${pct(s.majorOk, s.major)}（占問話 ${pct(s.major, s.asked)}）｜每題指人 ${avg(s.points, s.asked)}，供出真兇每局 ${avg(s.snitch, s.rounds)}`);
     console.log(`  每局壞 ${avg(s.broken, s.rounds)} 件（貓 ${avg(s.cat, s.rounds)}，六件全壞 ${pct(s.all6, s.rounds)}），狗咬的平均 ${avg(s.lv, s.items)} 級｜拍到正在咬 ${pct(s.photo, s.rounds)}｜喊 ${avg(s.shoutN, s.rounds, 1)} 次、一次聽到 ${avg(s.shoutHeard, s.shoutN)} 隻｜閒置 ${avg(s.idle, s.dogs, 1)} 秒`);
+    console.log(`  動靜每局 ${avg(s.noise, s.rounds, 1)} 次｜真相 ${avg(s.truthLen, s.rounds, 1)} 秒｜點名心虛 ${pct(s.named, s.asked)}（真的是牠 ${pct(s.namedOk, s.named)}）、不相上下 ${pct(s.tie, s.asked)}`);
     console.log(`  勝率（依當主人順序）${s.win.map(w => pct(w, N)).join(' ')}｜故事 ${Object.entries(s.story).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${(c / s.rounds * 100).toFixed(0)}%`).join(' ')}`);
     if (process.argv.includes('--titles')) console.log('  頭銜', Object.entries(s.titles).sort((a, b) => b[1] - a[1]).map(([t, c]) => `${t}×${c}`).join(' '));
   }

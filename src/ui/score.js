@@ -38,11 +38,18 @@ export class Score extends Shell {
   // 這局每一塊點心怎麼來的
   why(v, r) {
     const T = this.s.lastTruth, q = T && T.results.find(x => x.id === r.id)
-    if (r.id === v.ownerId) { const n = T ? T.seized ?? T.ownerGain : r.gain; return [n ? ['kept', `沒收到 ${n}`] : ['none', '一塊都沒收到']] }
+    // 有「+」的加起來就是這局的分數；沒收的是被拿走的，不加
+    if (r.id === v.ownerId) { const n = T ? T.seized ?? T.ownerGain : r.gain; return [n ? ['kept', `沒收 +${n}`] : ['none', '沒收 0']] }
     if (!q) return []
     const tr = (q.tricked || 0) * LIE, bel = (q.believed || 0) - tr   // 引擎：tricked 是騙成功幾次；believed 是兩種加起來的塊數
-    const L = []; if (q.kept) L.push(['kept', `留住 ${q.kept}`, `留 ${q.kept}`]); if (q.lost) L.push(['lost', `被沒收 ${q.lost}`, `沒收 ${q.lost}`]); if (tr) L.push(['trick', `騙到主人 +${tr}`, `騙到 +${tr}`]); if (bel) L.push(['plus', `主人信了 +${bel}`, `信了 +${bel}`])
-    return L.length ? L : [['none', '什麼都沒咬']]
+    const L = []; if (q.kept) L.push(['kept', `留住 +${q.kept}`]); if (tr) L.push(['trick', `騙到 +${tr}`]); if (bel) L.push(['plus', `信了 +${bel}`]); if (q.lost) L.push(['lost', `沒收 ${q.lost}`])
+    return L.length ? L : [['none', '沒咬東西']]
+  }
+  // 標籤排版：字一律不小於 13px，放不下就換第二行。mode one＝名字下面一行、two＝名字下面兩行、side＝名字在左、標籤在右
+  plan(ctx, all, rh, room, nameW) {
+    const lay = (C, cf, W) => { ctx.font = `800 ${cf}px ${FONT}`; const rows = [[]]; let x = 0; for (const c of C) { const cw = ctx.measureText(c[1]).width + 11; if (x && x + cw > W) { rows.push([]); x = 0 } rows[rows.length - 1].push({ c, x, w: cw }); x += cw + 4 } return rows }
+    const go = (mode, W, max, hi) => { for (let cf = hi; cf >= 13; cf--) { const R = all.map(C => lay(C, cf, W)); if (R.every(r => r.length <= max)) return { mode, cf, R } } }
+    return (rh >= 54 && go('one', room, 1, Math.min(26, Math.floor(rh * 0.24)))) || (rh >= 76 && go('two', room, 2, Math.min(18, Math.floor((rh * 0.29 - 3) / 1.55 + 0.6)))) || go('side', room - nameW, 1, Math.min(18, Math.floor(rh * 0.3))) || go('side', room - nameW, 2, clamp(Math.floor(((rh - 9) / 2 - 3) / 1.55), 13, 18)) || { mode: 'side', cf: 13, R: all.map(C => lay(C, 13, room - nameW)) }
   }
   frame(t) {
     const v = this.s.view, sc = v && v.score; if (!sc) return; this.t0 ??= t; const k = t - this.t0, P = id => v.players.find(p => p.id === id), rows = [...sc.rows].sort((a, b) => b.after - a.after || b.gain - a.gain), last = v.round >= v.rounds
@@ -52,18 +59,18 @@ export class Score extends Shell {
     const wide = w0 > H0, w = wide ? w0 - this.foot.offsetWidth : w0, H = wide ? H0 : H0 - this.foot.offsetHeight, flat = H < 430, tf = Math.min(flat ? 27 : 42, w * 0.095, H * 0.09), top = tf * 1.75
     fatText(ctx, `第 ${v.round} 局結算`, w / 2, tf * 0.95, tf, { fill: '#ffcf24', drop: '#e23b3b', wobble: 0.6 })
     const W = Math.min(w - 16, 860), x0 = (w - W) / 2, rh = Math.min((H - top - 6) / rows.length, 128), y0 = top + Math.max(0, (H - top - rh * rows.length) * 0.35)
+    const S1 = Math.min(rh * 0.9, 104), rw = clamp(W * 0.25, 84, 176), room = W - S1 * 1.16 - rw - 4, fs0 = clamp(rh * 0.27, 15, 27); ctx.font = `900 ${fs0}px ${FONT}`; const NW = ctx.measureText('小辣椒').width + 10, PL = this.plan(ctx, rows.map(r => this.why(v, r)), rh, room, NW), side = PL.mode === 'side', two = PL.mode === 'two', lh = PL.cf * 1.55 + 3, fs = two ? Math.min(fs0, (rh - 15 - lh * 2) * 0.95) : fs0
     rows.forEach((r, i) => {
-      const p = P(r.id), y = y0 + rh * i, a = clamp((k - i * 0.1) * 4), own = r.id === v.ownerId, s = Math.min(rh * 0.9, 104), mid = y + rh * 0.48; ctx.save(); ctx.globalAlpha = a; ctx.translate((1 - a) * -40, 0)
+      const p = P(r.id), y = y0 + rh * i, a = clamp((k - i * 0.1) * 4), own = r.id === v.ownerId, s = S1, mid = y + rh * 0.48; ctx.save(); ctx.globalAlpha = a; ctx.translate((1 - a) * -40, 0)
       ctx.fillStyle = INK; ctx.fillRect(x0, y + 3, W, rh - 6); ctx.fillStyle = r.id === v.me.id ? '#ffe27a' : '#fff8ea'; ctx.fillRect(x0 + 3, y + 6, W - 6, rh - 13)
       const C = this.why(v, r), lost = C.some(c => c[0] === 'lost'); head(ctx, p.dog, x0 + s * 0.56, mid, s, r.gain > 0 && !(lost && r.gain < 2) ? 'proud' : own ? 'neutral' : 'sad'); if (own) tie(ctx, x0 + s * 0.52, mid + s * 0.24, s * 0.24)
-      const fs = clamp(rh * 0.27, 15, 27), nx = x0 + s * 1.16, rw = clamp(W * 0.17, 56, 118), room = x0 + W - rw - nx - 6, one = rh < 54, y1 = one ? mid : y + rh * 0.31, y2 = one ? mid : y + rh * 0.68
-      ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = INK; ctx.font = `900 ${fs}px ${FONT}`; const nm = dogById[p.dog].name; ctx.fillText(nm, nx, y1); const nw = ctx.measureText(nm).width; ctx.font = `700 ${Math.max(13, fs * 0.7)}px ${FONT}`; ctx.fillStyle = '#6b5a50'; if (!one) ctx.fillText(own ? `${p.name}　這局的主人` : p.name, nx + nw + 9, y1 + 1, Math.max(40, room - nw - 10))
+      const nx = x0 + s * 1.16, sub = side && rh >= 46, y1 = side ? (sub ? mid - fs * 0.48 : mid) : two ? y + 7 + (rh - 15 - lh * 2) / 2 : y + rh * 0.31, y2 = side ? mid : two ? y + rh - 9 - lh : y + rh * 0.68
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = INK; ctx.font = `900 ${fs}px ${FONT}`; const nm = dogById[p.dog].name; ctx.fillText(nm, nx, y1); const nw = ctx.measureText(nm).width; ctx.font = `700 ${Math.max(13, fs * 0.7)}px ${FONT}`; ctx.fillStyle = '#6b5a50'; if (!side) ctx.fillText(own ? `${p.name}　這局的主人` : p.name, nx + nw + 9, y1 + 1, Math.max(40, room - nw - 10)); else if (sub) { ctx.font = `700 13px ${FONT}`; ctx.fillText(p.name, nx, mid + fs * 0.62, NW - 6) }
       // 一塊一塊的來源
-      let cf = clamp(rh * 0.2, 13, 20); const pad = 7, gap = 5, mW = () => { ctx.font = `800 ${cf}px ${FONT}`; return C.map(c => ctx.measureText(c[1]).width + pad * 2) }, left = one ? nw + 10 : 0; let ws = mW(), sum = ws.reduce((q, b) => q + b + gap, -gap); if (cf * (room - left) / sum < 12.5) { C.forEach(c => { if (c[2]) c[1] = c[2] }); ws = mW(); sum = ws.reduce((q, b) => q + b + gap, -gap) }   // 放不下就用短的說法，不要縮到看不見
-      if (sum > room - left) { cf = Math.max(10.5, cf * (room - left) / sum); ws = mW(); sum = ws.reduce((q, b) => q + b + gap, -gap) }
-      const sq = Math.min(1, (room - left) / sum); let x = nx + left; C.forEach(([c, tx], j) => { const b = back(clamp((k - 0.4 - i * 0.1 - j * 0.12) * 5)), W1 = ws[j] * sq, [bg, fg] = CHIP[c]; if (b > 0.01) { ctx.save(); ctx.translate(x + W1 / 2, y2); ctx.scale(b, b); ctx.fillStyle = bg; rr(ctx, -W1 / 2, -cf * 0.84, W1, cf * 1.68, 5); ctx.fill(); ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.font = `800 ${cf}px ${FONT}`; ctx.fillText(tx, 0, 1, W1 - 6); ctx.restore() } x += W1 + gap * sq })
+      const cf = PL.cf, L = PL.R[i], cx0 = side ? nx + NW : nx; let j = 0
+      L.forEach((row, ri) => row.forEach(({ c: [c, tx], x, w: W1 }) => { const b = back(clamp((k - 0.4 - i * 0.1 - j++ * 0.12) * 5)), [bg, fg] = CHIP[c]; if (b <= 0.01) return; ctx.save(); ctx.translate(cx0 + x + W1 / 2, y2 + (ri - (L.length - 1) / 2) * lh); ctx.scale(b, b); ctx.fillStyle = bg; rr(ctx, -W1 / 2, -cf * 0.775, W1, cf * 1.55, 5); ctx.fill(); ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.font = `800 ${cf}px ${FONT}`; ctx.fillText(tx, 0, 1); ctx.restore() }))
       // 右邊：這局 +幾、總共幾塊
-      const ga = clamp((k - 0.9 - i * 0.1) * 2); if (r.gain > 0 && ga > 0) this['g' + i] ||= (sfx('treat'), 1); const tx = x0 + W - 12, f2 = Math.min(rw * 0.42, rh * 0.5, 46); ctx.textAlign = 'right'; ctx.fillStyle = INK; ctx.font = `900 ${f2}px ${FONT}`; const tot = String(Math.round(r.before + r.gain * ga)); ctx.fillText(tot, tx, mid + 1); const tw = ctx.measureText(tot).width; ctx.font = `900 ${f2 * 0.56}px ${FONT}`; ctx.fillStyle = r.gain ? '#c4261f' : '#9a8d80'; if (ga > 0) ctx.fillText(`+${r.gain}`, tx - tw - 7, mid + f2 * 0.12); ctx.restore()
+      const ga = clamp((k - 0.9 - i * 0.1) * 2); if (r.gain > 0 && ga > 0) this['g' + i] ||= (sfx('treat'), 1); const tx = x0 + W - 12, f2 = Math.min(rw * 0.34, rh * 0.5, 50); ctx.textAlign = 'right'; ctx.fillStyle = INK; ctx.font = `900 ${f2}px ${FONT}`; const tot = String(Math.round(r.before + r.gain * ga)); ctx.fillText(tot, tx, mid + 1); const tw = ctx.measureText(tot).width; ctx.font = `900 ${Math.max(18, f2 * 0.78)}px ${FONT}`; ctx.fillStyle = r.gain ? '#c4261f' : '#9a8d80'; if (ga > 0) ctx.fillText(`+${r.gain}`, tx - tw - 8, mid + 2); ctx.restore()
     })
   }
 }
