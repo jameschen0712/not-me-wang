@@ -1,0 +1,350 @@
+// 電腦玩家。只看得到 viewFor(自己)，回傳要送出的 input；不碰引擎內部狀態。
+// 要像人：會猶豫、有反應延遲、會貪心、會手忙腳亂，主人的推理也會看走眼。
+import { RULES, ROOMS, objById } from '../data.js';
+
+// 主人推理的準度（調難度只動這裡）
+export const OWNER_SKILL = { fog: 0.65, crumb: 1.0, tail: 7, point: 0.2, photo: 5, cat: -0.5, calmTail: 0.29 };
+
+const inReach = (d, o) => d.room === o.room && Math.sqrt((d.x - o.x) ** 2 + (d.y - o.y) ** 2) <= RULES.biteRange;
+const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+
+export function createBrain(rng) {
+  return {
+    // 個性：整場不變
+    greed: rng.range(0.15, 1), nerve: rng.range(0, 1), honest: rng.range(0.05, 0.4),
+    calm: rng.range(0.6, 1.5), chatty: rng.range(0.5, 1.5), sharp: rng.range(0.75, 1.25),
+    key: '', m: {},
+  };
+}
+
+export function think(b, v, dt, rng) {
+  const key = `${v.round}/${v.phase}`;
+  if (b.key !== key) { b.key = key; b.m = { t: 0, wait: rng.range(0.3, 1.2) }; }
+  const m = b.m; m.t += dt; m.wait -= dt;
+  const out = [];
+  if (v.me.role === 'owner') {
+    if (v.phase === 'mischief') ownerWatch(b, m, v, rng, out);
+    else if (v.phase === 'interrogate') ownerAsk(b, m, v, rng, out);
+    else if (v.phase === 'verdict') ownerJudge(b, m, v, rng, out);
+  } else if (v.phase === 'mischief') dogMischief(b, m, v, dt, rng, out);
+  else if (v.phase === 'keys') (v.house ? dogKeys : dogKeysQuick)(b, m, v, rng, out);
+  else if (v.phase === 'pick') dogPick(b, m, v, rng, out);
+  else if (v.phase === 'interrogate') dogCourt(b, m, v, dt, rng, out);
+  return out;
+}
+
+// ───────────── 共用：走路、咬 ─────────────
+
+function steer(m, x, y, out) {
+  x = Math.round(x * 100) / 100; y = Math.round(y * 100) / 100;
+  if (Math.abs((m.mx ?? 0) - x) < 0.04 && Math.abs((m.my ?? 0) - y) < 0.04 && !(x === 0 && y === 0 && (m.mx || m.my))) return;
+  m.mx = x; m.my = y; out.push({ t: 'move', x, y });
+}
+const halt = (m, out) => steer(m, 0, 0, out);
+function chew(m, on, out) { if (!!m.on !== on) { m.on = on; out.push({ t: 'bite', on }); } }
+
+// 走到某間房的某個點；到了回傳 true
+function goTo(m, me, room, x, y, near, out) {
+  const tx = room > me.room ? 108 : room < me.room ? -8 : x;
+  const dx = tx - me.x, dy = y - me.y;
+  if (room === me.room && Math.sqrt(dx * dx + dy * dy) <= near) { halt(m, out); return true; }
+  // 前後走比較慢，所以把前後方向放大一點才會走成直線
+  const vx = dx, vy = dy / 0.6, l = Math.sqrt(vx * vx + vy * vy) || 1;
+  steer(m, vx / l, vy / l, out);
+  return false;
+}
+const far = (me, room, x) => Math.abs((room * 100 + x) - (me.room * 100 + me.x));
+
+function barkMaybe(b, m, rng, out, rate, dt) {
+  if (rng.chance(rate * b.chatty * dt)) out.push({ t: 'bark', loud: rng.range(0.3, 0.95), pitch: clamp(0.5 + rng.gauss() * 0.13, 0, 1), dur: rng.range(0.12, 0.6) });
+}
+
+// ───────────── 狗：拆家 ─────────────
+
+function chooseObject(b, m, v, me, rng) {
+  const mineN = v.mine.length;
+  const opts = [];
+  for (const o of v.house.objects) {
+    if ((o.owner !== null && o.owner !== v.me.id) || o.level >= 3) continue;
+    const def = objById[o.id], go = far(me, def.room, def.x) / RULES.dogSpeed;
+    if (go + def.lv[o.level] > v.left - 0.8) continue;
+    let w = 2 / (1 + go * 0.45 + def.lv[o.level] * 0.12);
+    if (o.owner === v.me.id) w *= (0.35 + b.greed) * (o.level === 2 ? 0.6 : 1) * (1.5 - m.wide);
+    else {
+      w *= mineN === 0 ? 2 : (mineN === 1 ? 0.4 + b.greed * 0.7 : b.greed * 0.7) * (0.5 + m.wide);
+      if (v.house.dogs.some(d => d.id !== v.me.id && inReach(d, def))) w *= 0.25;   // 有人在旁邊就不湊熱鬧
+    }
+    if (v.house.cam?.room === def.room) w *= 0.2;
+    opts.push({ id: o.id, w: w * rng.range(0.6, 1.5) });
+  }
+  return opts.length ? opts[rng.weighted(opts.map(o => o.w))].id : null;
+}
+
+function dogMischief(b, m, v, dt, rng, out) {
+  const h = v.house, me = h.dogs.find(d => d.id === v.me.id);
+  // 這局想吞幾塊點心：看個性，也看心情
+  m.goal ??= Math.max(1, Math.round(1 + b.greed * 3.2 + rng.gauss() * 0.9));
+  m.wide ??= rng.next();                                      // 這局想每樣咬一口，還是一件咬到爛
+  m.state ??= 'think';
+  barkMaybe(b, m, rng, out, 1 / 28, dt);
+
+  // 紅燈亮在我這間：愣一下才停得住，手腳慢的會被拍到
+  const spotted = h.cam?.room === me.room;
+  if (spotted && m.state !== 'freeze') {
+    m.shock ??= rng.range(0.25, 0.95) - b.nerve * 0.12;
+    m.shock -= dt;
+    if (m.shock <= 0) { chew(m, false, out); halt(m, out); m.state = 'freeze'; m.wait = rng.range(0.3, 1.1); return; }
+  }
+  if (!spotted) m.shock = undefined;
+
+  switch (m.state) {
+    case 'freeze':
+      if (h.cam) return;
+      if (m.wait <= 0) m.state = 'think';
+      return;
+
+    case 'think': {
+      if (m.wait > 0) return;
+      const got = h.objects.reduce((s, o) => s + (o.owner === v.me.id ? RULES.points[o.level - 1] ?? 0 : 0), 0);
+      if (me.crumbs.length && !m.rubbed && rng.chance(0.5)) { m.state = 'rub'; m.until = m.t + rng.range(4, 8); return; }
+      m.rubbed = false;
+      const id = got < m.goal ? chooseObject(b, m, v, me, rng) : null;
+      if (!id) { m.state = 'stroll'; m.until = m.t + rng.range(4, 9); m.to = null; return; }
+      const def = objById[id];
+      m.obj = id; m.state = 'go'; m.ox = clamp(def.x + rng.range(-5, 5), 4, 96); m.oy = clamp(def.y + rng.range(-2, 4), 3, 27);
+      return;
+    }
+
+    case 'go': {
+      const def = objById[m.obj], o = h.objects.find(o => o.id === m.obj);
+      if (o.owner !== null && o.owner !== v.me.id) { halt(m, out); m.state = 'think'; m.wait = rng.range(0.3, 1); return; }
+      if (h.cam && h.cam.room === def.room && me.room !== def.room) { halt(m, out); return; }   // 先別走進鏡頭
+      if (goTo(m, me, def.room, m.ox, m.oy, 2.5, out)) { m.state = 'bite'; m.wait = rng.range(0.1, 0.5); m.lv = o.level; }
+      return;
+    }
+
+    case 'bite': {
+      if (m.wait > 0) return;
+      const o = h.objects.find(o => o.id === m.obj);
+      if ((o.owner !== null && o.owner !== v.me.id) || o.level >= 3) { chew(m, false, out); m.state = 'think'; m.wait = rng.range(0.3, 1.1); return; }
+      if (m.on && me.act !== 'bite' && m.sent) { chew(m, false, out); m.sent = false; m.state = 'think'; m.wait = rng.range(0.3, 0.8); return; }
+      if (o.level > m.lv) {
+        m.lv = o.level;
+        const got = h.objects.reduce((s, q) => s + (q.owner === v.me.id ? RULES.points[q.level - 1] ?? 0 : 0), 0);
+        const time = v.left > objById[m.obj].lv[o.level] + 0.5;
+        if (!time || got >= m.goal || rng.chance(0.3 - b.greed * 0.2 + m.wide * 0.4)) { m.stopAt = m.t + rng.range(0.3, 0.9); }
+      }
+      if (m.stopAt && m.t >= m.stopAt) { m.stopAt = 0; chew(m, false, out); m.sent = false; m.state = 'think'; m.wait = rng.range(0.3, 1.2); return; }
+      if (m.on) m.sent = true; else m.sent = false;
+      chew(m, true, out);
+      return;
+    }
+
+    case 'rub': {
+      const prey = h.dogs.filter(d => d.id !== v.me.id && Math.abs(d.room - me.room) <= 1).sort((a, z) => far(me, a.room, a.x) - far(me, z.room, z.x))[0];
+      if (!me.crumbs.length || m.t > m.until || !prey) { halt(m, out); m.state = 'think'; m.rubbed = true; m.wait = rng.range(0.2, 0.6); return; }
+      goTo(m, me, prey.room, prey.x, prey.y, 1, out);
+      return;
+    }
+
+    case 'stroll': {
+      // 吃飽了：到處晃、湊過去看別人，偶爾坐一下，看到沾碎屑的就閃
+      if (m.t > m.until) { m.goal += rng.chance(0.15 + b.greed * 0.35) ? rng.int(3) : 0; m.state = 'think'; m.wait = 0; return; }
+      const dirty = !me.crumbs.length && h.dogs.find(d => d.id !== v.me.id && d.crumbs.length && d.act === 'walk' && d.room === me.room && Math.abs(d.x - me.x) < 22);
+      if (dirty && b.nerve > 0.35) { const x = me.x + (me.x >= dirty.x ? 25 : -25); m.to = { room: me.room, x: clamp(x, 5, 95), y: clamp(me.y + rng.range(-8, 8), 4, 27) }; m.wait = 0; }
+      if (m.wait > 0) return;
+      if (!m.to) {
+        const pal = rng.chance(0.4) ? rng.pick(h.dogs) : null;
+        const room = pal ? pal.room : clamp(me.room + rng.int(3) - 1, 0, 2);
+        m.to = { room, x: pal ? clamp(pal.x + rng.range(-20, 20), 6, 94) : rng.range(8, 92), y: rng.range(5, 27) };
+      }
+      if (goTo(m, me, m.to.room, m.to.x, m.to.y, 2, out)) { m.to = null; m.wait = rng.range(0.3, 1.6); }
+      return;
+    }
+  }
+}
+
+// 最後 8 秒：有碎屑的找人蹭，乾淨的躲
+function dogKeys(b, m, v, rng, out) {
+  if (m.wait > 0) return;
+  const h = v.house, me = h.dogs.find(d => d.id === v.me.id);
+  const others = h.dogs.filter(d => d.id !== v.me.id).sort((a, z) => far(me, a.room, a.x) - far(me, z.room, z.x));
+  if (me.crumbs.length && others.length) { goTo(m, me, others[0].room, others[0].x, others[0].y, 0.5, out); return; }
+  const threat = others.find(d => d.crumbs.length);
+  if (threat && far(me, threat.room, threat.x) < 30) {
+    let away = me.room * 100 + me.x >= threat.room * 100 + threat.x ? 1 : -1;
+    if (me.room === 0 && me.x < 8) away = 1; else if (me.room === 2 && me.x > 92) away = -1;
+    steer(m, away, me.y > 15 ? -0.3 : 0.3, out);
+  } else if (!m.to || goTo(m, me, m.to.room, m.to.x, m.to.y, 2, out)) m.to = { room: me.room, x: rng.range(15, 85), y: rng.range(6, 26) };
+}
+
+function dogKeysQuick(b, m, v, rng, out) {
+  if (m.wait > 0) return;
+  m.wait = rng.range(0.5, 1.8);
+  const me = v.pick.dogs.find(d => d.id === v.me.id);
+  if (!me.crumbs.length || rng.chance(0.25)) return;
+  const others = v.pick.dogs.filter(d => d.id !== v.me.id);
+  if (others.length) out.push({ t: 'rub', target: rng.pick(others).id });
+}
+
+function dogPick(b, m, v, rng, out) {
+  m.goal ??= Math.max(1, Math.round(1 + b.greed * 3.2 + rng.gauss() * 0.9));
+  m.wide ??= rng.next();
+  if (v.pick.busy) { m.wait = rng.range(0.2, 0.9); return; }
+  if (m.wait > 0) return;
+  m.wait = rng.range(0.3, 0.9);
+  const got = v.pick.objects.reduce((s, o) => s + (o.owner === v.me.id && o.level ? RULES.points[o.level - 1] : 0), 0);
+  if (got >= m.goal) { m.wait = rng.range(1, 3); if (rng.chance(0.1 + b.greed * 0.2)) m.goal += 1; return; }
+  const opts = v.pick.objects.filter(o => (o.owner === null || o.owner === v.me.id) && o.level < 3);
+  if (!opts.length) return;
+  out.push({ t: 'pick', objId: opts[rng.weighted(opts.map(o => o.owner === null ? (v.mine.length ? 0.2 + m.wide * 0.9 : 2) : 1.4 - m.wide))].id });
+}
+
+// ───────────── 狗：審問 ─────────────
+
+function dogCourt(b, m, v, dt, rng, out) {
+  const c = v.court, a = c.ask;
+  if (!a || a.stage !== 'react') { m.ask = null; barkMaybe(b, m, rng, out, a ? 0.05 : 0.035, dt); return; }
+  if (m.ask !== a.objId) {
+    m.ask = a.objId; m.at = 0;
+    m.pointAt = rng.range(0.6, 3.2); m.barkIn = rng.range(0.3, 1.6);
+    m.luck = b.calm * rng.range(0.7, 1.4); m.ph = rng.range(0, 6); m.sp = rng.range(6, 11); m.lurch = 0;
+    m.target = whom(b, v, a.objId, rng);
+  }
+  m.at += dt;
+  if (m.target && m.at >= m.pointAt) { out.push({ t: 'point', target: m.target }); m.target = rng.chance(0.12) ? whom(b, v, a.objId, rng) : null; m.pointAt = m.at + rng.range(0.4, 1); }
+  if (m.at >= m.barkIn) {
+    m.barkIn = m.at + rng.range(0.6, 2.2) / b.chatty;
+    out.push({ t: 'bark', loud: rng.range(0.4, 1), pitch: clamp(0.5 + rng.gauss() * 0.16, 0, 1), dur: rng.range(0.12, 0.7) });
+  }
+  if (v.tailForce) {
+    // 用力壓著尾巴：平常小晃，偶爾失手甩一下
+    if (rng.chance(dt * 0.6)) m.lurch = rng.range(0.2, 0.6) * (rng.chance(0.5) ? 1 : -1);
+    m.lurch *= 0.86; m.ph += m.sp * dt;
+    out.push({ t: 'tail', v: clamp((Math.sin(m.ph) * 0.3 * m.luck + m.lurch) * v.tailForce, -1, 1) });
+  }
+}
+
+function whom(b, v, objId, rng) {
+  if (rng.chance(0.08)) return null;                          // 裝傻不指
+  const truth = v.truthMap[objId], me = v.me.id, crumb = objById[objId].crumb;
+  if (truth !== me && truth !== 'cat') {
+    // 出賣：看人品，真兇分數領先時更想出賣
+    const s = id => v.players.find(p => p.id === id)?.score ?? 0;
+    if (rng.chance(b.honest + (s(truth) > s(me) ? 0.12 : 0))) return truth;
+  }
+  if (truth === 'cat' && rng.chance(0.35)) return 'cat';
+  const ids = v.court.dogs.filter(d => d.id !== me && d.id !== truth);
+  const opts = ids.map(d => ({ id: d.id, w: d.crumbs.includes(crumb) ? 3 : 1 }));
+  if (truth !== 'cat') opts.push({ id: 'cat', w: 0.9 });
+  return opts.length ? opts[rng.weighted(opts.map(o => o.w))].id : null;
+}
+
+// ───────────── 主人 ─────────────
+
+function ownerWatch(b, m, v, rng, out) {
+  const f = v.office; if (!f.looks || f.cam) return;
+  m.from ??= rng.range(9, 32);                                // 太早看沒東西，等一下再說
+  if (m.shoot) { if (m.t >= m.shoot.at) out.push({ t: 'cam', room: m.shoot.room }); return; }
+  const noises = f.feed.filter(e => e.kind === 'noise');
+  m.seen ??= 0;
+  const fresh = noises.slice(m.seen); m.seen = noises.length;
+  if (m.t < m.from) return;
+  if (fresh.length && rng.chance(0.65)) { m.shoot = { room: fresh[fresh.length - 1].room, at: m.t + rng.range(0.3, 1.1) }; return; }
+  if (v.left < 12) {
+    const count = ROOMS.map((_, r) => 0.5 + noises.filter(n => n.room === r && n.at > m.t - 20).length);
+    m.shoot = { room: rng.weighted(count), at: m.t + rng.range(0.2, 1.5) };
+  }
+}
+
+// 每件東西對每個嫌疑人的可疑程度（越高越像）。全部來自主人看得到的線索。
+export function suspicion(v, fogOf, sharp = 1) {
+  const c = v.court, K = OWNER_SKILL, n = c.dogs.length;
+  const catShare = clamp(RULES.catObjects(n + 1) * 0.8 / Math.max(1, c.objects.length), 0.05, 0.9);
+  const table = {};
+  for (const o of c.objects) {
+    const def = objById[o.id], row = {};
+    // 貓最多弄到 2 級，咬爛成 3 級的一定是狗
+    row.cat = o.level >= 3 ? -99 : Math.log(catShare / ((1 - catShare) / n)) + K.cat * (n - 2.7) / 2 + fogOf(o.id, 'cat');
+    for (const d of c.dogs) {
+      let s = fogOf(o.id, d.id);
+      if (d.crumbs.includes(def.crumb)) s += K.crumb * sharp;
+      else if (!d.crumbs.length) s -= 0.35 * sharp;
+      const p = c.photo;
+      if (p) {
+        const shot = p.dogs.find(q => q.id === d.id);
+        if (shot && p.room === def.room) {
+          const d0 = Math.sqrt((shot.x - def.x) ** 2 + (shot.y - def.y) ** 2);
+          if (shot.act === 'bite') s += d0 <= RULES.biteRange + 1 ? K.photo : -0.5;
+          else if (d0 < 14) s += 0.5;
+          if (shot.crumbs.includes(def.crumb)) s += 0.5 * sharp;
+        }
+        // 別間同時有動靜 → 照片裡的狗有不在場證明
+        if (shot && p.room !== def.room && c.feed.some(e => e.kind === 'noise' && e.room === def.room && Math.abs(e.at - p.at) < 2)) s -= 0.7 * sharp;
+      }
+      for (const l of c.log) {
+        if (l.objId === o.id && !(d.cone && RULES.coneStillsTail)) {
+          // 跟「一般人壓著尾巴大概晃多少」比；大家都很穩的話，戴羞恥圈看不到尾巴的那隻反而可疑
+          s += K.tail * sharp * ((l.tails[d.id] ?? 0) - K.calmTail);
+        }
+        if (l.objId === o.id) for (const from in l.points) if (l.points[from] === d.id) s += K.point;
+      }
+      row[d.id] = s;
+    }
+    table[o.id] = row;
+  }
+  return table;
+}
+
+function deduce(b, m, v, rng) {
+  // 看走眼的程度一局固定，不會每次想都跳來跳去
+  const fog = b.fogRound === v.round ? b.fog : (b.fogRound = v.round, b.fog = {});
+  const f = (o, w) => fog[`${o}/${w}`] ??= rng.gauss() * OWNER_SKILL.fog;
+  const table = suspicion(v, f, b.sharp), plan = {}, used = {};
+  const cells = [];
+  for (const o in table) {
+    const vals = Object.entries(table[o]), sum = vals.reduce((s, [, x]) => s + Math.exp(x), 0);
+    for (const [who, x] of vals) cells.push({ o, who, p: Math.exp(x) / sum });
+  }
+  cells.sort((a, z) => z.p - a.p);
+  for (const { o, who } of cells) {
+    if (plan[o] || (who !== 'cat' && (used[who] ?? 0) >= RULES.maxAccuse)) continue;
+    plan[o] = who; used[who] = (used[who] ?? 0) + 1;
+  }
+  return { plan, cells };
+}
+
+// 照目前想法改一件；都一致就回傳 false。先清空再改，才不會撞到每隻 2 件的上限
+function assignOne(v, plan, out) {
+  const cur = v.court.assign;
+  const wrong = v.court.objects.filter(o => plan[o.id] && cur[o.id] !== plan[o.id]);
+  if (!wrong.length) return false;
+  const count = who => Object.values(cur).filter(x => x === who).length;
+  const ok = wrong.find(o => plan[o.id] === 'cat' || count(plan[o.id]) < RULES.maxAccuse);
+  if (ok) out.push({ t: 'assign', objId: ok.id, to: plan[ok.id] });
+  else out.push({ t: 'assign', objId: wrong.find(o => cur[o.id])?.id ?? wrong[0].id, to: null });
+  return true;
+}
+
+function ownerAsk(b, m, v, rng, out) {
+  const c = v.court;
+  if (c.ask) { m.wait = rng.range(1.4, 3.2); return; }
+  if (m.wait > 0) return;
+  if (c.asksLeft > 0) {
+    // 先問還猜不準又咬得兇的
+    const asked = new Set(c.log.map(l => l.objId)), { cells } = deduce(b, m, v, rng);
+    const opts = c.objects.filter(o => !asked.has(o.id)).map(o => {
+      const best = Math.max(...cells.filter(x => x.o === o.id).map(x => x.p));
+      return { id: o.id, w: (1.15 - best) * (0.6 + o.level * 0.5) };
+    });
+    if (opts.length) { out.push({ t: 'ask', objId: opts[rng.weighted(opts.map(o => o.w * o.w))].id }); return; }
+  }
+  m.wait = rng.range(0.6, 1.5);
+  if (!assignOne(v, deduce(b, m, v, rng).plan, out)) out.push({ t: 'submit' });
+}
+
+function ownerJudge(b, m, v, rng, out) {
+  if (m.wait > 0) return;
+  m.wait = rng.range(0.6, 1.5);
+  if (!assignOne(v, deduce(b, m, v, rng).plan, out)) out.push({ t: 'submit' });
+}

@@ -31,12 +31,13 @@ export const CRUMBS = { white: { name: '白色碎屑', color: '#fffdf5' }, brown
 export const RULES = {
   minPlayers: 3, maxPlayers: 6,
   time: { leave: 5, mischief: 60, pick: 15, keys: 8, interrogate: 75, verdict: 25, truth: 0 /* 依內容長度 */, score: 12 },
+  truthItemFull: 6, truthItemQuick: 4.5, truthEnd: 7,   // 真相階段：每件幾秒（完整版／只玩審問）、背叛名單＋點心結算幾秒
   points: [1, 2, 3],            // 第 n 級值 n 塊點心
   looks: 1, camWarn: 0.7, camOn: 3,
   asks: 3, askReact: 4, askReveal: 3,
   maxAccuse: 2,                 // 每隻狗最多被指幾件
   catObjects: (players) => Math.max(1, 7 - players),
-  guiltyTail: 1.8,
+  guiltyTail: 1.8, coneStillsTail: true,   // coneStillsTail：戴羞恥圈的狗尾巴不晃（改 false 就照晃）
   dogSpeed: 30, biteRange: 9, rubRange: 7, rubCooldown: 3,
   autoBarkEvery: 20,            // 沒開麥的狗平均幾秒忍不住叫一聲
 };

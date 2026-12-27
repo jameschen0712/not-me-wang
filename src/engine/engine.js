@@ -1,0 +1,637 @@
+// 規則引擎：純 JS，不碰 DOM、時間、Math.random。同 seed、同輸入必得同結果。
+// 座標：每間房 x 0..100（左→右）、y 0..30（後→前）；走出左右邊就到隔壁房。
+import { DOGS, ROOMS, OBJECTS, RULES, objById, dogById } from '../data.js';
+import { hashSeed, makeRng } from './rng.js';
+import { newCat, stepCat } from './cat.js';
+import { newStats, pickAwards } from './awards.js';
+import { createBrain, think } from './bots.js';
+
+export const STEP = 1 / 30;
+export const PICK_TIME = 1.6;        // quick：咬一級要幾秒
+export const CLIP_SEC = 3;
+const REC_FPS = 10, THINK_EVERY = 3; // 每 3 步（0.1 秒）錄一格、電腦玩家想一次
+const TAKEOVER = 10;                 // 斷線幾秒後由電腦代打
+const Y_SPEED = 0.6;                 // 前後走比左右走慢（2.5D 透視）
+
+const num = v => typeof v === 'number' && Number.isFinite(v);
+const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+const r1 = v => Math.round(v * 10) / 10;
+const r2 = v => Math.round(v * 100) / 100;
+
+export class Game {
+  constructor({ mode = 'full', seed = 1, players = [], firstOwner } = {}) {
+    this.mode = mode === 'quick' ? 'quick' : 'full';
+    this.seed = hashSeed('not-me-wang', String(seed));
+    this.rng = makeRng(this.seed);
+    const used = new Set(players.map(p => p.dog));
+    const spare = DOGS.map(d => d.id).filter(id => !used.has(id));
+    this.players = players.slice(0, RULES.maxPlayers).map((p, i) => ({
+      id: p.id, name: String(p.name ?? ''), dog: dogById[p.dog] ? p.dog : (spare.shift() ?? DOGS[i % DOGS.length].id),
+      bot: !!p.bot, mic: !!p.mic, on: true, offT: 0, takeover: false,
+      score: 0, cone: false, nextCone: false, ready: false, stats: newStats(), queue: [],
+      brainRng: makeRng(hashSeed(this.seed, 'bot', i)), brain: null,
+    }));
+    if (this.players.length < 2) throw new Error('至少要兩位玩家');
+    this.byId = new Map(this.players.map(p => [p.id, p]));
+    for (const p of this.players) p.brain = createBrain(p.brainRng);
+    const f = Math.max(0, this.players.findIndex(p => p.id === firstOwner));
+    this.order = this.players.map((_, i) => this.players[(f + i) % this.players.length].id);
+
+    this.acc = 0; this.step = 0; this.now = 0;
+    this.done = false; this.round = 0; this.scoreView = null;
+    this.history = [];               // 每局摘要（給模擬工具與測試用，不會進 view）
+    this._startRound();
+  }
+
+  // ───────────── 對外 API ─────────────
+
+  input(pid, msg) {
+    const p = this.byId.get(pid);
+    if (!p || p.bot || p.takeover || !p.on) return;   // 電腦控制中的位子不收外來輸入
+    this._apply(p, msg);
+  }
+
+  tick(dt) {
+    if (!num(dt) || dt <= 0) return;
+    this.acc += Math.min(dt, 3600);
+    while (this.acc >= STEP - 1e-9) {
+      this.acc -= STEP;
+      if (this.done) { this.acc = 0; return; }
+      this._step();
+    }
+  }
+
+  drainEvents(pid) {
+    const p = this.byId.get(pid);
+    if (!p) return [];
+    const q = p.queue; p.queue = []; return q;
+  }
+
+  setConnected(pid, on) {
+    const p = this.byId.get(pid);
+    if (!p || p.on === !!on) return;
+    p.on = !!on; p.offT = 0; this._letGo(p);
+    if (p.on) { if (p.takeover) p.takeover = false; p.queue = []; }
+  }
+
+  setBot(pid, bot) {
+    const p = this.byId.get(pid);
+    if (!p || p.bot === !!bot) return;
+    p.bot = !!bot; p.queue = []; this._letGo(p);
+    if (p.bot) p.brain = createBrain(p.brainRng);
+  }
+
+  setMic(pid, mic) { const p = this.byId.get(pid); if (p) p.mic = !!mic; }
+
+  // ───────────── 流程 ─────────────
+
+  get total() { return this.len; }
+  get left() { return Math.max(0, this.len - this.t); }
+  dogsP() { return this.players.filter(p => p.id !== this.ownerId); }
+
+  _startRound() {
+    this.round++;
+    this.ownerId = this.order[this.round - 1];
+    for (const p of this.players) { p.cone = p.nextCone && p.id !== this.ownerId; p.nextCone = false; }
+    this.objects = new Map(OBJECTS.map(o => [o.id, { id: o.id, owner: null, level: 0, prog: new Map(), lastUp: 0 }]));
+    this.feed = []; this.photo = null; this.photoRank = -1; this.cam = null;
+    this.looks = this.mode === 'full' ? RULES.looks : 0;
+    this.frames = []; this.log = []; this.asksLeft = RULES.asks; this.ask = null; this.assign = {};
+    this.truth = null; this.noiseAt = [-9, -9, -9]; this.pairs = new Map();
+    const rooms = this.rng.shuffle([0, 1, 2]);
+    this.dogs = new Map(this.dogsP().map((p, i) => [p.id, {
+      id: p.id, room: rooms[i % 3], x: this.rng.range(42, 58) + (i >= 3 ? 9 : 0), y: this.rng.range(12, 26),
+      dir: this.rng.chance(0.5) ? 1 : -1, act: 'idle', mx: 0, my: 0, want: false, biting: null, moving: false, chewT: 0,
+      crumbs: [], cool: 0, barkAt: -99, loud: 0, pitch: 0.5, busy: null, idle: 0,
+      point: null, tail: 0, tailT: 0, tailSum: 0, tailN: 0, tailPh: this.rng.range(0, 6),
+    }]));
+    this.cat = newCat(this.rng, this.players.length, this.mode === 'quick' ? RULES.time.pick : RULES.time.mischief, this.mode);
+    this._enter('leave');
+  }
+
+  _enter(phase) {
+    this.phase = phase; this.t = 0;
+    this.len = RULES.time[phase] ?? 0;
+    for (const p of this.players) p.ready = false;
+    for (const d of this.dogs.values()) { d.mx = d.my = 0; d.want = false; d.biting = null; d.moving = false; d.act = 'idle'; d.busy = null; }
+    this._emitAll({ e: 'phase', phase });
+
+    if (phase === 'keys') {
+      this.cam = null; this.cat.job = null; this.cat.act = 'sit';
+      // 沒咬滿第 1 級的不算數
+      for (const o of this.objects.values()) { if (!o.level) o.owner = null; o.prog.clear(); }
+    } else if (phase === 'interrogate') {
+      for (const d of this.dogs.values()) { d.point = null; d.tail = 0; }
+      if (!this._broken().length) this._enter('truth');     // 什麼都沒壞就沒得審
+    } else if (phase === 'verdict') {
+      this.ask = null;
+    } else if (phase === 'truth') {
+      this._settle(); this.len = this.truth.items.length * (this.mode === 'full' ? RULES.truthItemFull : RULES.truthItemQuick) + RULES.truthEnd;
+    } else if (phase === 'score') {
+      const rows = this.truth.results.map(r => ({ id: r.id, gain: r.gain })).concat({ id: this.ownerId, gain: this.truth.ownerGain });
+      this.scoreView = { rows: this.players.map(p => {
+        const gain = rows.find(r => r.id === p.id).gain, before = p.score;
+        p.score += gain;
+        return { id: p.id, before, gain, after: p.score };
+      }) };
+    } else if (phase === 'final') {
+      const best = Math.max(...this.players.map(p => p.score));
+      this.scoreView = { ...this.scoreView, winnerIds: this.players.filter(p => p.score === best).map(p => p.id), awards: pickAwards(this.players) };
+      this.done = true;
+    }
+  }
+
+  _next() {
+    const full = this.mode === 'full';
+    switch (this.phase) {
+      case 'leave': return this._enter(full ? 'mischief' : 'pick');
+      case 'mischief': case 'pick': return this._enter('keys');
+      case 'keys': return this._enter('interrogate');
+      case 'interrogate': return this._enter('verdict');
+      case 'verdict': return this._enter('truth');
+      case 'truth': return this._enter('score');
+      case 'score': return this.round >= this.players.length ? this._enter('final') : this._startRound();
+    }
+  }
+
+  _step() {
+    this.step++; this.t += STEP; this.now += STEP;
+    for (const p of this.players) if (!p.on && !p.takeover && !p.bot) {
+      p.offT += STEP;
+      if (p.offT >= TAKEOVER) { p.takeover = true; p.brain = createBrain(p.brainRng); this._letGo(p); }
+    }
+    this._bots();
+    switch (this.phase) {
+      case 'mischief': this._stepDogs(true); this._stepCat(); this._stepCam(); this._autoBark(); if (this.step % THINK_EVERY === 0) this._record(); break;
+      case 'keys': if (this.mode === 'full') this._stepDogs(false); this._autoBark(); break;
+      case 'pick': this._stepPick(); this._autoBark(); break;
+      case 'interrogate': this._stepAsk(); break;
+    }
+    for (const d of this.dogs.values()) if (d.cool > 0) d.cool -= STEP;
+    if (this.phase === 'truth' || this.phase === 'score') {
+      const humans = this.players.filter(p => p.on && !p.bot);
+      if (humans.length && humans.every(p => p.ready)) return this._next();
+    }
+    if (this.t >= this.len - 1e-6 && !this.ask) this._next();
+  }
+
+  _bots() {
+    if (this.phase === 'leave' || this.phase === 'truth' || this.phase === 'score') return;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (!(p.bot || p.takeover) || (this.step + i) % THINK_EVERY) continue;
+      const phase = this.phase;
+      for (const m of think(p.brain, this.viewFor(p.id), STEP * THINK_EVERY, p.brainRng)) this._apply(p, m);
+      if (this.phase !== phase) return;                     // 主人送出後換階段，其他人下一輪再想
+    }
+  }
+
+  _letGo(p) {
+    const d = this.dogs.get(p.id);
+    if (d) { d.mx = d.my = 0; d.want = false; this._stopBite(d); }
+  }
+
+  // ───────────── 輸入 ─────────────
+
+  _apply(p, m) {
+    if (!m || typeof m !== 'object' || this.done) return;
+    const owner = p.id === this.ownerId, d = this.dogs.get(p.id), ph = this.phase;
+    const roam = ph === 'mischief' || (ph === 'keys' && this.mode === 'full');
+    switch (m.t) {
+      case 'move': {
+        if (!d || !roam || !num(m.x) || !num(m.y)) return;
+        const x = clamp(m.x, -1, 1), y = clamp(m.y, -1, 1), l = Math.sqrt(x * x + y * y);
+        if (l < 0.08) d.mx = d.my = 0; else { d.mx = l > 1 ? x / l : x; d.my = l > 1 ? y / l : y; }
+        return;
+      }
+      case 'bite': {
+        if (!d || ph !== 'mischief' || typeof m.on !== 'boolean') return;
+        d.want = m.on; if (!m.on) this._stopBite(d);
+        return;
+      }
+      case 'pick': {
+        if (!d || ph !== 'pick' || d.busy || !this.objects.has(m.objId)) return;
+        const o = this.objects.get(m.objId);
+        if (o.owner !== null && o.owner !== p.id) return this._emit(p, { e: 'taken', objId: o.id });
+        if (o.level >= 3 || this.left < PICK_TIME) return;
+        o.owner = p.id; d.busy = { objId: o.id, left: PICK_TIME };   // 點下去就先占住
+        return this._emitDogs({ e: 'chew', objId: o.id });
+      }
+      case 'rub': {
+        if (!d || ph !== 'keys' || this.mode !== 'quick' || m.target === p.id) return;
+        const to = this.dogs.get(m.target);
+        if (to && d.crumbs.length && d.cool <= 0 && to.cool <= 0) this._rub(d, to);
+        return;
+      }
+      case 'bark': {
+        if ((!d && !this.done) || !num(m.loud) || !num(m.pitch) || !num(m.dur) || m.dur <= 0) return;
+        if (this.now - d.barkAt < 0.12) return;
+        return this._bark(d, clamp(m.loud, 0, 1), clamp(m.pitch, 0, 1), clamp(m.dur, 0.05, 3));
+      }
+      case 'cam': {
+        if (!owner || ph !== 'mischief' || this.looks < 1 || this.cam || !Number.isInteger(m.room) || !ROOMS[m.room]) return;
+        this.looks--; this.cam = { room: m.room, state: 'warn', t: 0 };
+        return this._emitAll({ e: 'camWarn', room: m.room });
+      }
+      case 'ask': {
+        if (!owner || ph !== 'interrogate' || this.ask || this.asksLeft < 1 || this.left <= 0) return;
+        const o = this.objects.get(m.objId);
+        if (!o || !o.level) return;
+        this.asksLeft--; this.ask = { objId: o.id, stage: 'react', left: RULES.askReact };
+        for (const d of this.dogs.values()) { d.point = null; d.tail = 0; d.tailT = 0; d.tailSum = 0; d.tailN = 0; }
+        return this._emitAll({ e: 'ask', objId: o.id });
+      }
+      case 'point': {
+        if (!d || ph !== 'interrogate' || this.ask?.stage !== 'react' || m.target === p.id) return;
+        if (m.target === 'cat' || this.dogs.has(m.target)) d.point = m.target;
+        return;
+      }
+      case 'tail': {
+        if (!d || ph !== 'interrogate' || this.ask?.stage !== 'react' || !this._tailForce(p.id) || !num(m.v)) return;
+        d.tail = clamp(m.v, -1, 1); d.tailT = this.now;
+        return;
+      }
+      case 'assign': {
+        if (!owner || (ph !== 'interrogate' && ph !== 'verdict') || !this.objects.get(m.objId)?.level) return;
+        if (m.to === null) { delete this.assign[m.objId]; return; }
+        if (m.to !== 'cat') {
+          if (!this.dogs.has(m.to)) return;
+          let n = 0; for (const k in this.assign) if (k !== m.objId && this.assign[k] === m.to) n++;
+          if (n >= RULES.maxAccuse) return;
+        }
+        this.assign[m.objId] = m.to;
+        return;
+      }
+      case 'submit': if (owner && !this.ask && (ph === 'interrogate' || ph === 'verdict')) this._next(); return;
+      case 'ready': if (ph === 'truth' || ph === 'score') p.ready = true; return;
+    }
+  }
+
+  // ───────────── 拆家 ─────────────
+
+  _stepDogs(canBite) {
+    for (const d of this.dogs.values()) {
+      if (canBite && d.want) this._bite(d);
+      d.moving = false;
+      if (!d.biting && (d.mx || d.my)) {
+        d.moving = true;
+        d.x += d.mx * RULES.dogSpeed * STEP;
+        d.y = clamp(d.y + d.my * RULES.dogSpeed * Y_SPEED * STEP, 2, 28);
+        if (Math.abs(d.mx) > 0.1) d.dir = d.mx > 0 ? 1 : -1;
+        if (d.x > 100) { if (d.room < 2) { d.room++; d.x -= 100; } } else if (d.x < 0) { if (d.room > 0) { d.room--; d.x += 100; } }
+        d.x = clamp(d.x, d.room === 0 ? 4 : 0, d.room === 2 ? 96 : 100);
+      }
+      const watched = this.cam && this.cam.room === d.room;
+      d.act = d.biting ? 'bite' : d.moving ? 'walk' : watched ? 'sit' : 'idle';
+      if (d.act === 'idle' && canBite) d.idle += STEP;
+    }
+    this._touch();
+  }
+
+  _bite(d) {
+    if (!d.biting) {
+      let best = null, bd = RULES.biteRange;
+      for (const def of OBJECTS) if (def.room === d.room) {
+        const k = Math.sqrt((def.x - d.x) ** 2 + (def.y - d.y) ** 2);
+        if (k <= bd) { bd = k; best = def; }
+      }
+      if (!best) return;                                    // 按著走過去，靠近了就會開始咬
+      const o = this.objects.get(best.id);
+      if (o.owner !== null && o.owner !== d.id) { d.want = false; return this._emit(this.byId.get(d.id), { e: 'taken', objId: o.id }); }
+      if (o.level >= 3) { d.want = false; return; }
+      d.biting = o.id; d.chewT = 0;
+      if (Math.abs(best.x - d.x) > 0.5) d.dir = best.x > d.x ? 1 : -1;
+    }
+    const o = this.objects.get(d.biting), def = objById[o.id];
+    if ((d.chewT -= STEP) <= 0) { d.chewT = 0.45; this._emitRoom(def.room, { e: 'chew', objId: o.id }); }
+    if (this.rng.chance(def.noise[o.level] * STEP)) this._noise(def.room);
+    const pr = (o.prog.get(d.id) ?? 0) + STEP / def.lv[o.level];
+    if (pr < 1 - 1e-9) { o.prog.set(d.id, pr); return; }
+    this._levelUp(o, d);
+    if (o.level >= 3) { d.want = false; d.biting = null; }
+  }
+
+  _stopBite(d) {
+    if (!d.biting) return;
+    const o = this.objects.get(d.biting);
+    if (!o.level) o.prog.delete(d.id);                      // 沒滿第 1 級：進度清零
+    d.biting = null;
+  }
+
+  _levelUp(o, d) {
+    o.owner = d.id; o.level++; o.lastUp = this.t; o.prog.clear();
+    const def = objById[o.id];
+    if (this.rng.chance(def.face[o.level - 1]) && !d.crumbs.includes(def.crumb)) d.crumbs.push(def.crumb);
+    this._emitDogs({ e: 'level', objId: o.id, level: o.level, id: d.id });
+    if (o.level === 1) this._kickOthers(o, d.id);
+  }
+
+  _kickOthers(o, winner) {
+    for (const e of this.dogs.values()) if (e.id !== winner && e.biting === o.id) {
+      e.biting = null; e.want = false; this._emit(this.byId.get(e.id), { e: 'taken', objId: o.id });
+    }
+  }
+
+  _noise(room) {
+    if (this.t - this.noiseAt[room] < 1) return;            // 同房間 1 秒內的動靜算同一聲
+    this.noiseAt[room] = this.t;
+    this.feed.push({ at: r1(this.t), kind: 'noise', room });
+    this._emitAll({ e: 'noise', room });
+  }
+
+  // 碰到就蹭過去：每次接觸最多轉一次，要分開再碰才會有下一次
+  _touch() {
+    const ds = [...this.dogs.values()];
+    for (let i = 0; i < ds.length; i++) for (let j = i + 1; j < ds.length; j++) {
+      const a = ds[i], b = ds[j], key = i * 10 + j;
+      const k = a.room === b.room ? Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2) : 99;
+      if (k > RULES.rubRange * 1.3) { this.pairs.delete(key); continue; }
+      if (k > RULES.rubRange || this.pairs.has(key) || a.cool > 0 || b.cool > 0) continue;
+      if (!a.crumbs.length && !b.crumbs.length) continue;
+      if (!a.moving && !b.moving) continue;
+      let from = a, to = b;
+      if (!a.crumbs.length) { from = b; to = a; }
+      // 兩邊都有：主動撞過去的那隻蹭給對方
+      else if (b.crumbs.length && ((b.moving && !a.moving) || (a.moving && b.moving && this.rng.chance(0.5)))) { from = b; to = a; }
+      this._rub(from, to); this.pairs.set(key, true);
+    }
+  }
+
+  _rub(from, to) {
+    for (const c of from.crumbs) if (!to.crumbs.includes(c)) to.crumbs.push(c);
+    from.crumbs = []; from.cool = to.cool = RULES.rubCooldown;
+    this.byId.get(from.id).stats.rubs++;
+    this._emitDogs({ e: 'rub', from: from.id, to: to.id });
+  }
+
+  _catBreak(id, level) {
+    const o = this.objects.get(id);
+    o.owner = 'cat'; o.level = level; o.lastUp = this.t; o.prog.clear();
+    this._kickOthers(o, 'cat');
+    this._emitDogs({ e: 'catBreak', objId: id });
+    if (this.mode === 'full') this._noise(objById[id].room);
+  }
+
+  _stepCat() {
+    stepCat(this.cat, STEP, {
+      t: this.t, rng: this.rng, objects: this.objects,
+      biting: id => { for (const d of this.dogs.values()) if (d.biting === id) return true; return false; },
+      breakIt: (id, lv) => this._catBreak(id, lv),
+    });
+  }
+
+  _stepCam() {
+    const c = this.cam; if (!c) return;
+    c.t += STEP;
+    if (c.state === 'warn' && c.t >= RULES.camWarn - 1e-9) { c.state = 'on'; c.t = 0; this._emitAll({ e: 'camOn', room: c.room }); }
+    if (c.state !== 'on') return;
+    // 照片留下這 3 秒裡最精彩的一格（正在咬的狗最多）
+    const live = this._roomShot(c.room);
+    const rank = live.dogs.reduce((s, d) => s + (d.act === 'bite' ? 10 : d.act === 'walk' ? 1 : 0), 0) + (live.cat?.act === 'swipe' ? 5 : 0);
+    if (rank > this.photoRank) {
+      this.photoRank = rank; this.photo = { room: c.room, at: r1(this.t), dogs: live.dogs, cat: live.cat, objects: live.objects };
+    }
+    if (c.t >= RULES.camOn - 1e-9) this.cam = null;
+  }
+
+  // 監視器看得到的東西：只有這間房，且不含「誰咬的」
+  _roomShot(room) {
+    return {
+      dogs: [...this.dogs.values()].filter(d => d.room === room).map(d => ({ id: d.id, x: r1(d.x), y: r1(d.y), dir: d.dir, act: d.act, crumbs: d.crumbs.slice() })),
+      cat: this._catView(room),
+      objects: OBJECTS.filter(o => o.room === room).map(o => ({ id: o.id, level: this.objects.get(o.id).level })),
+    };
+  }
+
+  _catView(room) {
+    const c = this.cat;
+    if (room !== undefined && c.room !== room) return null;
+    return { room: c.room, x: r1(c.x), y: r1(c.y), dir: c.dir, act: c.act };
+  }
+
+  _record() {
+    this.frames.push({ dogs: [...this.dogs.values()].map(d => ({ id: d.id, room: d.room, x: r1(d.x), y: r1(d.y), dir: d.dir, act: d.act })), cat: this._catView() });
+  }
+
+  // ───────────── 只玩審問：點東西 ─────────────
+
+  _stepPick() {
+    for (const d of this.dogs.values()) if (d.busy) {
+      d.busy.left -= STEP;
+      if (d.busy.left <= 1e-9) { const o = this.objects.get(d.busy.objId); d.busy = null; this._levelUp(o, d); }
+    }
+    const c = this.cat;
+    if (c.plan.length && this.t >= c.plan[0] && c.broken < c.max) {
+      const free = [...this.objects.values()].filter(o => o.owner === null);
+      if (free.length) { c.plan.shift(); c.broken++; this._catBreak(this.rng.pick(free).id, this.rng.chance(0.4) ? 2 : 1); }
+    }
+  }
+
+  // ───────────── 叫聲 ─────────────
+
+  _bark(d, loud, pitch, dur) {
+    d.barkAt = this.now; d.loud = loud; d.pitch = pitch;
+    this.byId.get(d.id).stats.barks++;
+    const inHouse = this.mode === 'full' && ['leave', 'mischief', 'keys'].includes(this.phase);
+    if (this.phase === 'mischief') {
+      // 同一隻狗連續叫只記一筆
+      let prev = null; for (let i = this.feed.length - 1; i >= 0 && !prev; i--) if (this.feed[i].id === d.id) prev = this.feed[i];
+      if (!prev || this.t - prev.at > 1.5) this.feed.push({ at: r1(this.t), kind: 'bark', id: d.id });
+    }
+    const ev = { e: 'bark', id: d.id, loud: r2(loud), pitch: r2(pitch), dur: r2(dur) };
+    for (const p of this.players) this._emit(p, inHouse && p.id !== this.ownerId ? { ...ev, room: d.room } : ev);
+  }
+
+  _autoBark() {
+    for (const p of this.players) {
+      const d = this.dogs.get(p.id);
+      if (!d || p.mic || this.now - d.barkAt < 3) continue;
+      // 扣掉 3 秒間隔後仍維持平均 autoBarkEvery 秒一聲
+      if (this.rng.chance(STEP / (RULES.autoBarkEvery - 3))) this._bark(d, this.rng.range(0.3, 0.8), this.rng.range(0.35, 0.65), this.rng.range(0.15, 0.4));
+    }
+  }
+
+  // ───────────── 審問 ─────────────
+
+  _stepAsk() {
+    const a = this.ask; if (!a) return;
+    a.left -= STEP;
+    if (a.stage === 'react') {
+      const o = this.objects.get(a.objId);
+      for (const d of this.dogs.values()) {
+        const force = this._tailForce(d.id);
+        // 太久沒回報（斷線、分頁睡著）：尾巴自己晃，免得「不回報」變成裝無辜的捷徑
+        if (force && this.now - d.tailT > 0.7) {
+          d.tailPh += STEP * 9; const s = d.tailPh % 4;     // 三角波，-1..1
+          d.tail = clamp((s < 2 ? s - 1 : 3 - s) * 0.55 * force, -1, 1);
+        }
+        if (RULES.askReact - a.left > 0.5) { d.tailSum += Math.abs(d.tail); d.tailN++; }
+      }
+      if (a.left > 1e-9) return;
+      const points = {}, tails = {}, force = id => this._tailForce(id);
+      for (const d of this.dogs.values()) {
+        const p = this.byId.get(d.id);
+        if (d.point) points[d.id] = d.point;
+        tails[d.id] = r2(d.tailN ? d.tailSum / d.tailN : 0);
+        if (o.owner === d.id && force(d.id)) { p.stats.guiltyAsks++; p.stats.guiltyTail += tails[d.id]; }
+        if (d.point && d.point !== o.owner) p.stats.lies++;
+        else if (d.point && o.owner !== 'cat') p.stats.snitch++;
+      }
+      this.log.push({ objId: a.objId, points, tails });
+      a.stage = 'reveal'; a.left = RULES.askReveal;
+      this._emitAll({ e: 'reveal' });
+    } else if (a.left <= 1e-9) {
+      this.ask = null;
+      for (const d of this.dogs.values()) { d.point = null; d.tail = 0; }
+    }
+  }
+
+  _tailForce(pid) {
+    if (this.ask?.stage !== 'react' || (RULES.coneStillsTail && this.byId.get(pid).cone)) return 0;
+    return this.objects.get(this.ask.objId).owner === pid ? RULES.guiltyTail : 1;
+  }
+
+  // ───────────── 判決與真相 ─────────────
+
+  _broken() { return OBJECTS.map(o => this.objects.get(o.id)).filter(o => o.level > 0); }
+
+  _settle() {
+    const items = this._broken().map(o => {
+      const accused = this.assign[o.id] ?? 'cat';
+      return { objId: o.id, level: o.level, culprit: o.owner, accused, hit: accused === o.owner, clip: this._clip(o) };
+    }).sort((a, b) => a.level - b.level);                   // 小事先播，大案壓軸
+    const betrayals = [];
+    for (const l of this.log) {
+      const c = this.objects.get(l.objId).owner;
+      for (const from in l.points) if (c !== 'cat' && c !== from && l.points[from] === c && !betrayals.some(b => b.from === from && b.objId === l.objId)) betrayals.push({ from, to: c, objId: l.objId });
+    }
+    const own = this.byId.get(this.ownerId);
+    let ownerGain = 0;
+    const results = this.dogsP().map(p => {
+      const mine = items.filter(i => i.culprit === p.id);
+      const treats = mine.reduce((s, i) => s + RULES.points[i.level - 1], 0);
+      const caught = mine.some(i => i.hit), s = p.stats;
+      if (caught) ownerGain += treats;
+      p.nextCone = caught;
+      s.dogRounds++; s.bites += mine.length; s.levels += mine.reduce((a, i) => a + i.level, 0);
+      s.framed += items.filter(i => i.accused === p.id && i.culprit !== p.id).length;
+      if (!mine.length) s.cleanRounds++;
+      else if (caught) { s.caught++; s.lost += treats; }
+      else { s.escaped++; s.kept += treats; }
+      return { id: p.id, treats, caught, gain: caught ? 0 : treats };
+    });
+    if (this.photo) for (const d of this.photo.dogs) if (d.act === 'bite') this.byId.get(d.id).stats.onCam++;
+    const byDogs = items.filter(i => i.culprit !== 'cat'), hits = byDogs.filter(i => i.hit).length;
+    own.stats.ownItems += byDogs.length; own.stats.ownHits += hits;
+    if (byDogs.length && !hits) own.stats.ownBlank = 1;
+    this.truth = { items, betrayals, results, ownerGain };
+    this.history.push({
+      round: this.round, ownerId: this.ownerId, results, ownerGain, betrayals,
+      items: items.map(({ clip, ...r }) => r), bites: Object.fromEntries(results.map(r => [r.id, items.filter(i => i.culprit === r.id).length])),
+      idle: Object.fromEntries([...this.dogs.values()].map(d => [d.id, d.idle])),
+      log: this.log, photoBite: !!this.photo?.dogs.some(d => d.act === 'bite'),
+    });
+  }
+
+  // 最後一次升級前後共 3 秒，收尾留一點「剛得手」的畫面
+  _clip(o) {
+    if (this.mode !== 'full' || !this.frames.length) return null;
+    const room = objById[o.id].room, n = CLIP_SEC * REC_FPS;
+    const up = Math.round(o.lastUp * REC_FPS);
+    const end = clamp(up + 5, Math.min(n, this.frames.length), this.frames.length), from = Math.max(0, end - n);
+    return {
+      room, fps: REC_FPS, upAt: clamp(up - from, 0, n - 1),
+      frames: this.frames.slice(from, end).map(f => ({
+        dogs: f.dogs.filter(d => d.room === room).map(({ room: _, ...d }) => d),
+        cat: f.cat.room === room ? f.cat : null,
+      })),
+    };
+  }
+
+  // ───────────── 事件 ─────────────
+
+  _emit(p, ev) { if (p.bot) return; if (p.queue.length >= 300) p.queue.shift(); p.queue.push(ev); }
+  _emitAll(ev) { for (const p of this.players) this._emit(p, ev); }
+  _emitDogs(ev) { for (const p of this.players) if (p.id !== this.ownerId) this._emit(p, ev); }
+  _emitRoom(room, ev) { for (const d of this.dogs.values()) if (d.room === room) this._emit(this.byId.get(d.id), ev); }
+
+  // ───────────── 給單一玩家看的畫面 ─────────────
+
+  viewFor(pid) {
+    const me = this.byId.get(pid); if (!me) return null;
+    const ph = this.phase, owner = pid === this.ownerId, full = this.mode === 'full';
+    const v = {
+      phase: ph, mode: this.mode, left: r2(this.left), total: r2(this.len), now: r2(this.now),
+      round: this.round, rounds: this.players.length, ownerId: this.ownerId,
+      me: { id: pid, role: owner ? 'owner' : 'dog' },
+      players: this.players.map(p => ({ id: p.id, name: p.name, dog: p.dog, bot: p.bot || p.takeover, on: p.on, score: p.score, cone: p.cone, ready: (ph === 'truth' || ph === 'score') && (p.ready || p.bot || !p.on) })),
+    };
+    const before = ph === 'leave' || ph === 'mischief' || ph === 'pick' || ph === 'keys';
+    if (before && owner) {
+      if (full && ph !== 'leave') v.office = this._office();
+      else v.waiting = { hint: ph === 'leave' ? '你出門了，家裡交給狗狗們' : ph === 'keys' ? '鑰匙插進門了，狗狗們正在裝沒事' : '家裡好像有點太安靜' };
+    }
+    if (before && !owner) {
+      if (full) v.house = this._house(pid);
+      else if (ph !== 'leave') {
+        const b = this.dogs.get(pid).busy;
+        v.pick = {
+          objects: OBJECTS.map(({ id }) => { const o = this.objects.get(id); return { id, owner: o.owner, level: o.level }; }),
+          busy: b ? { objId: b.objId, left: r2(b.left) } : null,
+          dogs: [...this.dogs.values()].map(d => ({ id: d.id, crumbs: d.crumbs.slice() })),
+        };
+      }
+    }
+    if (ph === 'interrogate' || ph === 'verdict') {
+      v.court = this._court(pid);
+      if (!owner && this.ask?.stage === 'react') v.tailForce = this._tailForce(pid);
+    }
+    if (!owner && (before || v.court)) {
+      v.mine = this._broken().filter(o => o.owner === pid).map(o => o.id);
+      v.truthMap = Object.fromEntries(this._broken().map(o => [o.id, o.owner]));
+    }
+    if (ph === 'truth') v.truth = this.truth;
+    if (ph === 'score' || ph === 'final') v.score = this.scoreView;
+    return v;
+  }
+
+  _house(pid) {
+    return {
+      dogs: [...this.dogs.values()].map(d => ({ id: d.id, room: d.room, x: r1(d.x), y: r1(d.y), dir: d.dir, act: d.act, crumbs: d.crumbs.slice(), barkAt: r2(d.barkAt) })),
+      cat: this._catView(),
+      objects: OBJECTS.map(({ id }) => {
+        const o = this.objects.get(id);
+        return { id, owner: o.owner, level: o.level, prog: r2(o.prog.get(pid) ?? Math.max(0, ...o.prog.values())) };
+      }),
+      cam: this.cam ? { room: this.cam.room, state: this.cam.state } : null,
+    };
+  }
+
+  // 直播結束才沖洗照片：之後內容不再變，連線端可以放心只送一次
+  _shownPhoto() { return this.cam ? null : this.photo; }
+
+  _office() {
+    const c = this.cam;
+    return {
+      feed: this.feed.map(f => ({ ...f })), looks: this.looks,
+      cam: c ? { room: c.room, state: c.state } : null,
+      live: c?.state === 'on' ? { room: c.room, ...this._roomShot(c.room) } : null,
+      photo: this._shownPhoto(),
+    };
+  }
+
+  _court(pid) {
+    const a = this.ask, reveal = a?.stage === 'reveal';
+    return {
+      objects: this._broken().map(o => ({ id: o.id, level: o.level })),
+      dogs: [...this.dogs.values()].map(d => ({
+        id: d.id, crumbs: d.crumbs.slice(), cone: this.byId.get(d.id).cone,
+        barkAt: r2(d.barkAt), loud: r2(d.loud), pitch: r2(d.pitch), tail: r2(d.tail),
+        point: reveal || d.id === pid ? d.point : null, pointed: d.point !== null,
+      })),
+      asksLeft: this.asksLeft, ask: a ? { objId: a.objId, stage: a.stage, left: r2(Math.max(0, a.left)) } : null,
+      log: this.log.map(l => ({ objId: l.objId, points: { ...l.points }, tails: { ...l.tails } })),
+      feed: this.feed.map(f => ({ ...f })), photo: this._shownPhoto(), assign: { ...this.assign },
+    };
+  }
+}

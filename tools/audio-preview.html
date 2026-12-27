@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>不是我汪：聲音試聽</title>
+<style>
+body{font:16px/1.5 system-ui,"PingFang TC","Noto Sans TC",sans-serif;margin:0 auto;max-width:860px;padding:16px;background:#fff8ea;color:#3a2a1e}
+h1{font-size:22px}h2{font-size:17px;margin:24px 0 8px;border-bottom:2px solid #e7d5b4}
+button{font:inherit;min-height:44px;padding:6px 14px;margin:3px;border:2px solid #3a2a1e;border-radius:12px;background:#fff;cursor:pointer}button:active{background:#ffd98a}button.on{background:#ffb13d}
+label{display:flex;gap:10px;align-items:center;margin:6px 0}input[type=range]{flex:1;height:32px}output{width:3.5em;text-align:right}
+canvas{width:100%;height:110px;background:#2b211a;border-radius:12px;display:block;position:sticky;top:8px}
+.row{display:flex;flex-wrap:wrap;align-items:center}.row b{width:4.5em}#log{white-space:pre-line;font-size:14px;min-height:7em}
+</style>
+<h1>聲音試聽</h1><canvas id="cv" width="1600" height="220"></canvas><p id="info">點任何按鈕就會出聲，上面會畫出波形。</p>
+<h2>六隻狗</h2><div id="dogs"></div>
+<label>音量 loud<input type="range" id="loud" min="0" max="1" step=".01" value=".65"><output></output></label>
+<label>音高 pitch<input type="range" id="pitch" min="0" max="1" step=".01" value=".5"><output></output></label>
+<label>長度 dur<input type="range" id="dur" min=".1" max="1" step=".01" value=".25"><output></output></label>
+<button id="all">六隻一起叫</button>
+<h2>音效</h2><div id="sfx"></div><h2>啃咬與壞掉（依材質）</h2><div id="mats"></div>
+<h2>配樂</h2><div id="music"></div><label>速度<input type="range" id="rate" min=".8" max="1.6" step=".05" value="1"><output></output></label>
+<h2>總音量</h2><label>音效<input type="range" id="vs" min="0" max="1" step=".01" value="1"><output></output></label><label>配樂<input type="range" id="vm" min="0" max="1" step=".01" value="1"><output></output></label>
+<h2>麥克風（只在這台裝置上分析）</h2><button id="mic">開麥，用我的聲音當狗</button><select id="who" style="font:inherit;height:44px"></select><label>音量<progress id="lv" max="1" value="0" style="flex:1"></progress></label><div id="log"></div>
+<script type="module">
+import { DOGS, OBJECTS } from '../src/data.js';
+import { sound } from '../src/audio/sound.js';
+import { createVoice } from '../src/audio/voice.js';
+import { SFX, synthSfx, MATERIALS } from '../src/audio/sfx.js';
+import { synthBark } from '../src/audio/bark.js';
+import { TUNE_NAMES } from '../src/audio/tunes.js';
+import { SR, loudness, peak } from '../src/audio/dsp.js';
+const $ = id => document.getElementById(id), g = $('cv').getContext('2d');
+function show(name, b) {
+  const W = 1600, H = 220; g.clearRect(0, 0, W, H); g.fillStyle = '#ffb13d';
+  for (let x = 0; x < W; x++) { let lo = 0, hi = 0; for (let i = x * b.length / W | 0, e = (x + 1) * b.length / W | 0; i <= e; i++) { if (b[i] < lo) lo = b[i]; if (b[i] > hi) hi = b[i]; } g.fillRect(x, H / 2 - hi * 105, 1, Math.max(1, (hi - lo) * 105)); }
+  $('info').textContent = `${name}　${(b.length / SR).toFixed(2)} 秒　響度 ${loudness(b).toFixed(1)} dB　尖峰 ${peak(b).toFixed(2)}`;
+}
+const btn = (box, text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = () => { sound.unlock(); (sound.ready ? f => f() : f => setTimeout(f, 120))(() => fn(b)); }; box.append(b); return b; };
+const val = () => ({ loud: +$('loud').value, pitch: +$('pitch').value, dur: +$('dur').value });
+const MOOD = { 普通: val, 嗚咽: () => ({ loud: .2, pitch: .8, dur: .3 }), 低吼: () => ({ loud: .9, pitch: .2, dur: .4 }), 嚎叫: () => ({ loud: .7, pitch: .5, dur: .85 }) };
+for (const d of DOGS) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<b>${d.name}</b>`; $('dogs').append(r); for (const [k, o] of Object.entries(MOOD)) btn(r, k, () => { sound.bark(d.id, o()); show(d.name + ' ' + k, synthBark(d.id, o())); }); $('who').add(new Option(d.name, d.id)); }
+$('all').onclick = () => { sound.unlock(); DOGS.forEach((d, i) => setTimeout(() => sound.bark(d.id, { ...val(), pan: i / 2.5 - 1 }), 100 + i * 60)); };
+for (const n of Object.keys(SFX)) btn($('sfx'), n, () => { sound.play(n); show(n, synthSfx(n)); });
+for (const n of ['chew', 'break']) for (const mat of MATERIALS) btn($('mats'), `${n} ${mat}`, () => { sound.play(n, { mat }); show(n + ' ' + mat, synthSfx(n, { mat })); });
+let song = null; const mus = [...TUNE_NAMES, null].map(n => btn($('music'), n || '停', b => { mus.forEach(x => x.classList.toggle('on', x === b && !!n)); song = n; sound.music(n, { rate: +$('rate').value }); }));
+document.querySelectorAll('input[type=range]').forEach(i => { const f = () => { i.nextElementSibling.value = i.value; if (i.id === 'rate') sound.music(song, { rate: +i.value }); if (i.id === 'vs' || i.id === 'vm') sound.setVolume({ sfx: +$('vs').value, music: +$('vm').value }); }; i.oninput = f; i.nextElementSibling.value = i.value; });
+let v = null; $('mic').onclick = async () => {
+  sound.unlock(); if (v) { v.stop(); v = null; $('mic').textContent = '開麥，用我的聲音當狗'; return; }
+  try { v = await createVoice({ onBark: b => { sound.bark($('who').value, b); $('log').textContent = `大聲 ${b.loud}　音高 ${b.pitch}　長度 ${b.dur}\n` + $('log').textContent.split('\n').slice(0, 7).join('\n'); }, onLevel: l => { $('lv').value = l; } }); $('mic').textContent = '關掉麥克風'; }
+  catch (e) { $('log').textContent = '開不了麥克風：' + e.code; }
+};
+window.preview = { sound, createVoice };
+</script></html>

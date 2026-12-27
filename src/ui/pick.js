@@ -1,0 +1,54 @@
+// 只玩審問的快速版：點東西就咬；主人回來時點別隻狗把碎屑蹭過去
+import { h, canvas, begin, cls, text, clamp } from './dom.js'
+import { Shell } from './shell.js'
+import { OBJECTS, RULES, CRUMBS, objById, dogById } from '../data.js'
+import { drawDogFace } from './deps.js'
+import { objectIn, badge, drawTreat } from './bits.js'
+import { fatText } from './type.js'
+import { sfx } from './sfx.js'
+const PICK = 1.6
+
+export class Pick extends Shell {
+  constructor(app) {
+    super(app, 'pick'); const s = this.s = app.session; this.fx = {}
+    this.cards = OBJECTS.map(o => { const cv = canvas('pk-cv'), sub = h('small'); return { o, cv, sub, b: h('button', { type: 'button', class: 'pk', 'data-t': 'pick-' + o.id, onclick: () => { const v = s.view; if (!v.pick || v.pick.busy) return; const q = v.pick.objects.find(x => x.id === o.id); if ((q.owner && q.owner !== v.me.id) || q.level >= 3) { sfx('deny'); return } sfx('chew', { obj: o.id }); s.send({ t: 'pick', objId: o.id }) } }, cv, h('b', null, o.name), sub) } })
+    this.grid = h('div', { class: 'pk-grid' }, this.cards.map(c => c.b))
+    this.treat = h('b', null, '0'); this.cv = canvas('rub-cv'); this.slots = h('div', { class: 'rub-slots' }); this.rub = h('div', { class: 'rub' }, this.cv, this.slots)
+    this.stat = h('div', { class: 'pk-stat' }, h('span', null, '到手的點心'), this.treat)
+    this.stage.append(this.grid, this.rub, this.stat)
+  }
+  event(e, app) {
+    const v = this.s.view
+    if (e.e === 'level') { this.fx[e.objId] = app.t; if (e.id === v.me.id) { sfx('level', { level: e.level }); app.shake(4) } }
+    else if (e.e === 'catBreak') { this.fx[e.objId] = app.t; sfx('break', { obj: e.objId }) } else if (e.e === 'taken') { sfx('deny'); this.flash = { m: '慢了一步，被搶走了', at: app.t } }
+    else if (e.e === 'rub') { sfx('rub'); this.rubbed = { ...e, at: app.t } }
+  }
+  frame(t) {
+    const v = this.s.view, p = v && v.pick; if (!p) return; const keys = v.phase === 'keys', me = v.me.id, mine = p.dogs.find(d => d.id === me), P = id => v.players.find(q => q.id === id)
+    cls(this.grid, 'off', keys); cls(this.rub, 'on', keys); this.time(this.s.left(), { hurry: 5 })
+    const pts = p.objects.reduce((a, o) => a + (o.owner === me && o.level ? RULES.points[o.level - 1] : 0), 0); text(this.treat, String(pts))
+    if (keys) return this.rubFrame(t, v, p, mine, P)
+    const fl = this.flash && t - this.flash.at < 1.4
+    this.say(fl ? this.flash.m : p.busy ? `正在咬${objById[p.busy.objId].name}……` : pts ? '可以再咬，也可以停手裝乖' : '點一樣東西就咬下去，先搶先贏', fl ? 'bad' : '')
+    for (const c of this.cards) { const o = p.objects.find(x => x.id === c.o.id), g = begin(c.cv), own = o.owner && o.level ? o.owner : null, busy = p.busy && p.busy.objId === o.id
+      const other = o.owner && o.owner !== me; cls(c.b, 'other', other); cls(c.b, 'mine', o.owner === me); cls(c.b, 'busy', busy); cls(c.b, 'wait', p.busy && !busy)
+      text(c.sub, other ? (o.owner === 'cat' ? '處長弄壞的' : `${dogById[P(o.owner).dog].name}咬的`) : o.level >= 3 ? '咬到最爛了' : `再咬值 ${RULES.points[o.level]} 塊`)
+      if (!g) continue; const { ctx, w, h: H } = g, k = t - (this.fx[o.id] ?? -9), s = Math.min(w, H) * 0.74
+      objectIn(ctx, o.id, o.level, w / 2, H * 0.5, s, { t, shake: busy ? 1 : k < 0.4 ? 1 - k / 0.4 : 0 })
+      if (own) badge(ctx, own === 'cat' ? 'cat' : P(own).dog, w - 24, 24, 38, own === me ? '#ffcf24' : '#fff8ea')
+      if (busy) { ctx.lineCap = 'round'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 13; const R = Math.min(w, H) * 0.42; ctx.beginPath(); ctx.arc(w / 2, H / 2, R, -Math.PI / 2, -Math.PI / 2 + clamp(1 - p.busy.left / PICK, 0.01, 1) * 6.283); ctx.stroke(); ctx.strokeStyle = '#e23b3b'; ctx.lineWidth = 8; ctx.stroke() }
+      for (let i = 0; i < 3; i++) if (o.owner === me || !o.owner) drawTreat(ctx, 16 + i * 0, H - 14 - i * 17, 8, 0, i < o.level ? '#e9b45c' : 'rgba(42,32,37,.12)')
+    }
+  }
+  rubFrame(t, v, p, mine, P) {
+    const ids = p.dogs.map(d => d.id).filter(id => id !== v.me.id), has = mine.crumbs.length, r = this.rubbed && t - this.rubbed.at < 1.6 ? this.rubbed : null
+    const nm = id => dogById[P(id).dog].name
+    this.say(r && r.from === v.me.id ? `蹭給${nm(r.to)}了！` : r && r.to === v.me.id ? `${nm(r.from)}蹭到你臉上！快蹭回去！` : has ? '主人回來了！點一隻狗，把碎屑蹭給牠' : '你很乾淨，小心別人來蹭', has ? 'bad' : 'good')
+    if (this._ids !== ids.join()) { this._ids = ids.join(); this.slots.textContent = ''; this.slots.style.setProperty('--n', ids.length); ids.forEach(id => this.slots.append(h('button', { type: 'button', class: 'rub-b', 'data-t': 'rub-' + id, 'aria-label': `蹭給${nm(id)}`, onclick: () => { this.s.send({ t: 'rub', target: id }) } }, h('b', null, nm(id)), h('small', null, P(id).name)))) }
+    const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g; ctx.fillStyle = '#ffd98a'; ctx.fillRect(0, 0, w, H); ctx.fillStyle = '#e9b45c'; ctx.fillRect(0, H * 0.46, w, 6); ctx.fillStyle = '#d99c4b'; ctx.fillRect(0, H * 0.46 + 6, w, H)
+    const cr = id => p.dogs.find(d => d.id === id).crumbs, n = ids.length, cw = w / n, s1 = Math.min(cw * 0.96, H * 0.34)
+    ids.forEach((id, i) => { const hit = r && (r.to === id || r.from === id); drawDogFace(ctx, P(id).dog, cw * (i + 0.5) + (hit ? Math.sin(t * 40) * 4 : 0), H * 0.24, s1, { t: t + i, mood: hit && r.to === id ? 'shock' : 'innocent', bark: this.app.voiceOf(id).b, crumbs: cr(id), cone: P(id).cone, tail: Math.sin(t * 5 + i) * 0.4, tailAmp: 0.22, look: { x: 0, y: 0.4 } }) })
+    const s2 = Math.min(w * 0.62, H * 0.44); drawDogFace(ctx, P(v.me.id).dog, w / 2, H * 0.72, s2, { t, mood: has ? 'shock' : 'smug', bark: 0, crumbs: mine.crumbs, cone: P(v.me.id).cone, tail: Math.sin(t * 9) * 0.6, tailAmp: 0.22, look: { x: 0, y: -0.5 } })
+    fatText(ctx, has ? `你臉上有${mine.crumbs.map(c => CRUMBS[c].name.slice(0, 2)).join('、')}碎屑` : '你臉上很乾淨', w / 2, H * 0.94, Math.min(26, w * 0.06), { fill: has ? '#ffcf24' : '#fff8ea' })
+  }
+}

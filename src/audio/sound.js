@@ -1,0 +1,141 @@
+// 播放層：把合成好的波形放出來、排配樂，以及處理手機切出去再回來的各種狀況。
+import { SR, clamp } from './dsp.js';
+import { synthBark } from './bark.js';
+import { sfxKey, sfxName, synthSfx, variants } from './sfx.js';
+import { noteKey, synthNote, tune, tuneName } from './tunes.js';
+
+const MAX_VOICES = 16, AHEAD = 0.25, MUSIC_GAIN = 0.42;
+
+class Sound {
+  constructor() {
+    this.ctx = null; this.vol = { sfx: 1, music: 1 }; this.voices = new Set(); this.pcm = new Map();
+    this.song = null; this.rate = 1; this.wantRebuild = false; this.warned = new Set(); this.quietAt = 0; this.unlocked = false;
+  }
+
+  // ---- 音訊環境 ----
+  /** 第一次點擊時呼叫（重複呼叫沒關係）。一定要在使用者的點擊事件裡呼叫，iOS 才會出聲。 */
+  unlock() {
+    this.unlocked = true; this._listen();
+    if (!this.ctx || this.wantRebuild || this.ctx.state === 'closed') this._build();
+    this._resume(true);
+  }
+  _build() {
+    const AC = globalThis.AudioContext || globalThis.webkitAudioContext; if (!AC) return;
+    const old = this.ctx; this.wantRebuild = false; this.voices.clear();
+    try { old && old.state !== 'closed' && old.close()?.catch?.(() => {}); } catch { /* 已經壞了 */ }
+    let c; try { c = new AC({ latencyHint: 'interactive' }); } catch { return; }
+    this.ctx = c; this.bufs = new Map(); // AudioBuffer 跟著 context 重建；波形（pcm）留著不用重算
+    const comp = c.createDynamicsCompressor(); // 六隻狗同時叫也不會爆
+    comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 12; comp.attack.value = 0.002; comp.release.value = 0.15;
+    const trim = c.createGain(); trim.gain.value = 0.56; comp.connect(trim); // 壓縮器會自動加約 5dB，扣回來
+    const soft = c.createWaveShaper(), k = new Float32Array(2049); // 最後一道：再怎麼疊都不會破音
+    for (let i = 0; i < k.length; i++) { const x = i / 1024 - 1, a = Math.abs(x); k[i] = a <= 0.7 ? x : Math.sign(x) * (0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28)); }
+    soft.curve = k; trim.connect(soft); soft.connect(c.destination); this.out = soft;
+    this.sfxBus = c.createGain(); this.sfxBus.gain.value = this.vol.sfx; this.sfxBus.connect(comp);
+    this.musicBus = c.createGain(); this.musicBus.gain.value = this.vol.music * MUSIC_GAIN; this.musicBus.connect(comp);
+    c.onstatechange = () => { if (this.ctx === c && c.state !== 'running') this._resume(false); };
+    if (this.song) this._startSong(this.song.t);
+  }
+  _listen() {
+    if (this.listening || typeof document === 'undefined') return; this.listening = true;
+    const touch = () => { if (!this.unlocked) return; if (!this.ctx || this.wantRebuild || this.ctx.state === 'closed') this._build(); if (this.ctx && this.ctx.state !== 'running') this._resume(true); };
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(e, touch, { capture: true, passive: true });
+    const back = () => { if (document.visibilityState === 'visible') { this._resume(false); setTimeout(() => this._check(), 700); } };
+    document.addEventListener('visibilitychange', back); window.addEventListener('pageshow', back); window.addEventListener('focus', back);
+  }
+  _resume(gesture) {
+    const c = this.ctx; if (!c || c.state === 'closed' || typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (c.state !== 'running') { try { c.resume()?.catch?.(() => {}); } catch { /* 等下一次觸碰 */ } }
+    if (gesture) { // 放一個無聲的樣本，舊版 iOS 要這樣才真的解鎖
+      try { const s = c.createBufferSource(); s.buffer = c.createBuffer(1, 1, 22050); s.connect(c.destination); s.start(0); } catch { /* 沒關係 */ }
+      clearTimeout(this.checkT); this.checkT = setTimeout(() => this._check(), 800);
+    }
+  }
+  /** 有些 iOS 版本回來後會「說自己在播，其實時間不動」，或怎麼 resume 都不醒 → 下一次觸碰時整個重建 */
+  _check() {
+    const c = this.ctx; if (!c || c.state === 'closed' || typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const t = c.currentTime;
+    setTimeout(() => { if (this.ctx === c && document.visibilityState !== 'hidden' && (c.state !== 'running' || c.currentTime === t)) this.wantRebuild = true; }, 400);
+  }
+  get ready() { return !!this.ctx && this.ctx.state === 'running'; }
+  /** 現在喇叭是不是正在放狗叫或音效（麥克風用來提高門檻，免得自己觸發自己） */
+  get busy() { return !!this.ctx && this.ctx.currentTime < this.quietAt + 0.12; }
+
+  // ---- 播放 ----
+  _buffer(key, make) {
+    let b = this.bufs.get(key); if (b) return b;
+    let p = this.pcm.get(key); if (!p) this.pcm.set(key, p = make());
+    b = this.ctx.createBuffer(1, p.length, SR); b.getChannelData(0).set(p); this.bufs.set(key, b); return b;
+  }
+  _start(buffer, { vol = 1, pan = 0, rate = 1 } = {}, at = 0) {
+    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = buffer; s.playbackRate.value = clamp(rate, 0.25, 4); g.gain.value = clamp(vol, 0, 1.5); s.connect(g);
+    let tail = g; if (pan && c.createStereoPanner) { tail = c.createStereoPanner(); tail.pan.value = clamp(pan, -1, 1); g.connect(tail); }
+    tail.connect(this.sfxBus); s.start(at);
+    if (this.voices.size >= MAX_VOICES) { const first = this.voices.values().next().value; this.voices.delete(first); try { first.stop(); } catch { /* 已停 */ } }
+    this.voices.add(s); s.onended = () => { this.voices.delete(s); tail.disconnect(); };
+    this.quietAt = Math.max(this.quietAt, c.currentTime + buffer.duration / rate);
+    return s;
+  }
+  /**
+   * 音效。opts：vol 0..1、pan -1..1、rate 播放速度；chew／break 用 obj（物品 id）或 mat；drumroll 用 dur；tick 用 last。
+   * 聲音還沒解鎖時安靜略過，不會之後一次全部爆出來。
+   */
+  play(name, opts = {}) {
+    if (!sfxName(name)) { if (!this.warned.has(name)) { this.warned.add(name); console.warn('沒有這個音效：' + name); } return; }
+    if (!this.ready) return;
+    opts = opts || {};
+    const v = Math.floor(Math.random() * variants(name));
+    this._start(this._buffer(sfxKey(name, opts, v), () => synthSfx(name, opts, v)), opts);
+  }
+  /** 狗叫：每次都重新合成，所以沒有兩聲一模一樣 */
+  bark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, pan = 0, vol = 1 } = {}) {
+    if (!this.ready) return;
+    const p = synthBark(dogId, { loud, pitch, dur, seed: Math.random() * 2 ** 32 }), b = this.ctx.createBuffer(1, p.length, SR);
+    b.getChannelData(0).set(p); this._start(b, { vol, pan });
+  }
+  setVolume({ sfx, music } = {}) {
+    if (sfx != null) this.vol.sfx = clamp(+sfx || 0); if (music != null) this.vol.music = clamp(+music || 0);
+    if (!this.ctx) return; const t = this.ctx.currentTime;
+    this.sfxBus.gain.setTargetAtTime(this.vol.sfx, t, 0.02); this.musicBus.gain.setTargetAtTime(this.vol.music * MUSIC_GAIN, t, 0.05);
+  }
+
+  // ---- 配樂 ----
+  /**
+   * 換配樂（lobby｜mischief｜interrogate｜truth，也接受階段名稱）；null＝停。同一首重複叫不會重頭來。
+   * opts.rate：速度，1.35＝最後 10 秒的緊張感（只變快、不變調，隨時可改）。
+   */
+  music(name, { rate = 1 } = {}) {
+    const n = name && tuneName(name); this.rate = clamp(+rate || 1, 0.5, 2);
+    if (name && !n && !this.warned.has('m' + name)) { this.warned.add('m' + name); console.warn('沒有這首配樂：' + name); }
+    if (this.song && n === this.song.t.name) return;
+    this._stopSong(); this.song = null;
+    if (n) { const t = tune(n); this.song = { t }; if (this.ctx) this._startSong(t); }
+  }
+  _stopSong() {
+    clearInterval(this.timer); const s = this.song; if (!s?.bus || !this.ctx) return;
+    const t = this.ctx.currentTime; s.bus.gain.setTargetAtTime(0, t, 0.12); const b = s.bus; setTimeout(() => b.disconnect(), 900);
+  }
+  _startSong(t) {
+    clearInterval(this.timer); const c = this.ctx, bus = c.createGain(); bus.connect(this.musicBus);
+    const s = this.song = { t, bus, i: 0, beat: 0, clock: -1, warm: 0 };
+    this.timer = setInterval(() => this._tick(s), 60);
+  }
+  _tick(s) {
+    const c = this.ctx; if (this.song !== s || !this.ready) return;
+    const now = c.currentTime, spb = 60 / s.t.bpm / this.rate;
+    // 先把樂器慢慢算好（每格最多 8 毫秒），免得開頭卡住畫面
+    if (s.warm < s.t.notes.length) { const t0 = performance.now(); while (s.warm < s.t.notes.length && performance.now() - t0 < 8) this._note(s, s.t.notes[s.warm++]); if (s.warm < Math.min(40, s.t.notes.length)) return; }
+    if (s.clock < 0 || s.clock < now - 0.6) s.clock = now + 0.06; // 剛開始，或被系統凍住剛醒：從現在接著演，不補播
+    const ahead = document.visibilityState === 'hidden' ? 1.6 : AHEAD; // 背景分頁計時器一秒才跳一次
+    for (;;) {
+      const e = s.t.notes[s.i], gap = (e.at - s.beat) * spb, at = s.clock + gap;
+      if (at > now + ahead) break;
+      s.clock = at; s.beat = e.at;
+      const src = c.createBufferSource(), g = c.createGain(); src.buffer = this._note(s, e); g.gain.value = e.v; src.connect(g); g.connect(s.bus);
+      src.start(Math.max(now, at + e.strum * 0.012)); src.onended = () => g.disconnect();
+      if (++s.i >= s.t.notes.length) { s.i = 0; s.beat -= s.t.beats; }
+    }
+  }
+  _note(s, e) { return this._buffer('n|' + noteKey(e, s.t.bpm), () => synthNote(e.inst, e.n, e.d * 60 / s.t.bpm)); }
+}
+export const sound = new Sound();

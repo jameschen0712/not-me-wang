@@ -1,0 +1,115 @@
+// 音效配方。每個都是 (亂數, 選項) → 波形，最後統一調整響度。
+import { SR, clamp, curve, fade, hit, level, make, mix, noise, rng, tone } from './dsp.js';
+
+const sweep = (a, b, sec) => t => a * (b / a) ** clamp(t / sec);
+const seq = (sec, ...parts) => { const o = make(sec); for (const [at, b, g = 1] of parts) mix(o, b, at, g); return o; };
+/** 顆粒：一堆小碎裂聲 */
+function grains(r, sec, n, { f = [900, 4000], q = 6, len = 0.012, amp = () => 1 }) {
+  const o = make(sec + 0.05);
+  for (let i = 0; i < n; i++) { const at = r() * sec, d = len * (0.5 + r()); mix(o, noise(r, d * 5, hit(d, 0.0008), f[0] * (f[1] / f[0]) ** r(), { q }), at, amp(at / sec) * (0.3 + 0.7 * r())); }
+  return o;
+}
+const thud = (f, d) => tone(d * 5, sweep(f * 1.9, f, 0.05), hit(d, 0.003), [[1, 1], [2.1, 0.5, 14], [3.3, 0.3, 24]]);
+const bell = (f, d, sec) => tone(sec, f, hit(d, 0.002), [[1, 1], [2.76, 0.45, 6], [5.4, 0.22, 14], [0.5, 0.15]]);
+const brass = (sec, f, env, bright = 1) => tone(sec, f, env, [1, 2, 3, 4, 5, 6, 7].map(k => [k, (k < 3 ? 1 : bright) / k]));
+const swell = (a, b) => t => t < a ? t / a : Math.max(0, 1 - (t - a) / b);
+
+// ---- 啃咬：看材質 ----
+const CHEW = {
+  cloth: r => seq(0.34, [0, noise(r, 0.13, t => Math.sin(Math.PI * t / 0.13) * (0.5 + 0.5 * Math.abs(Math.sin(t * 190))), sweep(900, 2300, 0.13), { q: 1.6 })],
+    [0.15, noise(r, 0.15, t => Math.sin(Math.PI * t / 0.15) * (0.4 + 0.6 * Math.abs(Math.sin(t * 150))), sweep(2000, 700, 0.15), { q: 1.6 }), 0.8], [0.01, thud(150, 0.03), 0.5]),
+  paper: r => seq(0.34, [0, grains(r, 0.14, 26, { f: [2500, 8500], q: 3, len: 0.004 })], [0.12, noise(r, 0.17, t => (t / 0.17) ** 0.5 * (r() < 0.6 ? 1 : 0.2) * (1 - t / 0.17), sweep(2600, 5600, 0.17), { q: 1.2 }), 0.7]),
+  wood: r => seq(0.3, [0, grains(r, 0.05, 6, { f: [700, 2600], q: 9, len: 0.010 })], [0.12, grains(r, 0.07, 9, { f: [900, 3300], q: 8, len: 0.008 })], [0, thud(210, 0.025), 0.35], [0.12, thud(180, 0.025), 0.3]),
+  leather: r => seq(0.34, [0, tone(0.13, t => 300 + 260 * Math.sin(t * 24) + 20 * Math.sin(t * 700), t => Math.sin(Math.PI * t / 0.13), [[1, 1], [2, 0.5], [3, 0.4], [5, 0.2]]), 0.5],
+    [0.02, noise(r, 0.12, t => Math.sin(Math.PI * t / 0.12), 1400, { q: 2 }), 0.6], [0.17, noise(r, 0.13, t => Math.sin(Math.PI * t / 0.13) * (0.5 + 0.5 * Math.sin(t * 260)), 1000, { q: 2 }), 0.8]),
+  wet: r => seq(0.34, ...[0, 0.11, 0.2].map((at, i) => [at, tone(0.07, sweep(280 + 80 * i, 1100 + r() * 500, 0.06), t => Math.sin(Math.PI * t / 0.07) ** 2, [[1, 1], [2, 0.3]]), 0.8]), [0, noise(r, 0.3, t => Math.abs(Math.sin(t * 30)) * (1 - t / 0.3), t => 700 + 900 * Math.abs(Math.sin(t * 30)), { q: 2.5 }), 0.7]),
+  leaf: r => seq(0.34, [0, noise(r, 0.12, swell(0.03, 0.09), sweep(3000, 6000, 0.12), { q: 1 }), 0.8], [0.13, grains(r, 0.1, 10, { f: [1500, 5000], q: 7, len: 0.005 })], [0.13, thud(260, 0.02), 0.25]),
+};
+const MAT = { sofa: 'cloth', pillow: 'cloth', slipper: 'leather', cake: 'wet', plant: 'leaf', paper: 'paper' };
+const matOf = o => CHEW[o.mat] ? o.mat : MAT[o.obj || o.objId] || MAT[o.mat] || 'cloth';
+
+// ---- 東西壞掉 ----
+const debris = (r, sec, lo, hi) => grains(r, sec, 22, { f: [lo, hi], q: 9, len: 0.012, amp: u => (1 - u) ** 1.5 });
+const rip = (r, sec, a, b) => noise(r, sec, t => (0.35 + 0.65 * Math.abs(Math.sin(t * 160 + 9 * Math.sin(t * 31)))) * Math.min(1, t / 0.01) * (1 - t / sec) ** 0.4, sweep(a, b, sec), { q: 1.3 });
+const boing = (f, sec) => tone(sec, t => f * (1 + 0.22 * Math.sin(t * 72) * Math.exp(-t * 5)), hit(sec / 4), [[1, 1], [2, 0.5], [3.02, 0.35], [4.1, 0.15]]);
+const BREAK = {
+  cloth: r => seq(0.95, [0, rip(r, 0.32, 900, 3200)], [0.3, noise(r, 0.3, swell(0.02, 0.28), sweep(1400, 400, 0.3), { q: 0.8 }), 0.7], [0.3, boing(310, 0.6), 0.35], [0.3, thud(120, 0.06), 0.8]),
+  paper: r => seq(0.8, [0, rip(r, 0.42, 2200, 6000)], [0.36, debris(r, 0.35, 2500, 8000), 0.8]),
+  leather: r => seq(0.75, [0, rip(r, 0.2, 700, 2000)], [0.2, noise(r, 0.05, hit(0.012), 1700, { q: 1 }), 1.2], [0.2, boing(210, 0.5), 0.6]),
+  wet: r => seq(0.8, [0, noise(r, 0.35, swell(0.012, 0.33), sweep(1900, 350, 0.3), { q: 1.4 })], [0, thud(130, 0.07), 1], ...[0.22, 0.34, 0.5].map(at => [at, tone(0.06, sweep(380, 1300, 0.05), t => Math.sin(Math.PI * t / 0.06), [[1, 1]]), 0.4])),
+  leaf: r => seq(1.0, [0, noise(r, 0.08, hit(0.015), 3200, { q: 0.8 })], [0, bell(1300, 0.05, 0.3), 0.5], [0.01, thud(170, 0.05), 0.8], [0.03, debris(r, 0.6, 1600, 6500), 1]),
+};
+BREAK.wood = BREAK.leaf;
+
+const meow = r => { const f = curve([[0, 520], [0.12, 760], [0.3, 700], [0.55, 430]]); return tone(0.55, t => f(t) * (1 + 0.015 * Math.sin(t * 60)), t => Math.min(1, t / 0.05) * Math.min(1, (0.55 - t) / 0.2), [[1, 0.6], [2, 1], [3, 0.7], [4, 0.35], [5, 0.15]]); };
+const roll = (r, sec, dens = 24) => { const o = make(sec + 0.15), n = Math.round(sec * dens); for (let i = 0; i < n; i++) { const u = i / n; mix(o, noise(r, 0.09, hit(0.022, 0.001), 1900, { q: 0.7 }), i / dens + r() * 0.004, 0.35 + 0.65 * u * u); mix(o, thud(175, 0.018), i / dens, 0.2 + 0.4 * u); } return o; };
+const cymbal = (r, sec) => { const o = noise(r, sec, hit(sec / 4, 0.003), 7500, { q: 0.5 }); return mix(o, tone(sec, 1, hit(sec / 5), [3170, 4230, 5410, 6890].map(f => [f, 0.1])), 0, 0.35); };
+const chime = (notes, gap, d) => seq(notes.length * gap + d * 4, ...notes.map((f, i) => [i * gap, bell(f, d, d * 4), 0.8]));
+
+// [配方, 目標響度 dB, 變化數]
+export const SFX = {
+  // 拆家
+  chew:    [(r, o) => CHEW[matOf(o)](r, o), -21, 3],
+  level:   [(r, o) => seq(0.42, [0, noise(r, 0.05, hit(0.010, 0.0008), 2300, { q: 0.7 })], [0.085, noise(r, 0.06, hit(0.014), 900, { q: 1 }), 0.8], [0.085, thud(160, 0.035), 0.9], [0.17, bell([740, 880, 1109, 1480][clamp(o.level | 0, 0, 3)], 0.05, 0.22), 0.45]), -15.5, 2],
+  break:   [(r, o) => BREAK[matOf(o)](r, o), -14.5, 2],
+  crash:   [r => BREAK.leaf(r), -14.5, 2],
+  rub:     [r => seq(0.4, [0, noise(r, 0.17, t => Math.sin(Math.PI * t / 0.17), sweep(700, 2400, 0.17), { q: 1.5 })], [0.17, noise(r, 0.19, t => Math.sin(Math.PI * t / 0.19), sweep(2500, 800, 0.19), { q: 1.5 }), 0.9], [0.28, tone(0.09, sweep(900, 1500, 0.09), t => Math.sin(Math.PI * t / 0.09), [[1, 1]]), 0.22]), -18, 3],
+  taken:   [r => seq(0.4, [0, tone(0.12, sweep(620, 310, 0.12), hit(0.06), [[1, 1], [2, 0.4]])], [0.12, tone(0.2, sweep(420, 210, 0.16), hit(0.08), [[1, 1], [2, 0.4]])]), -18, 1],
+  step:    [r => seq(0.16, [0, thud(150 + 40 * r(), 0.018), 0.8], [0.012, noise(r, 0.03, hit(0.005), 1500 + 900 * r(), { q: 2 }), 0.5]), -27, 4],
+  noise:   [r => seq(0.6, [0, thud(140 + 60 * r(), 0.05)], [0.01, noise(r, 0.2, hit(0.05, 0.004), 480, { q: 0.8 }), 1], [0.17 + 0.05 * r(), thud(190, 0.03), 0.5], [0.24, noise(r, 0.2, swell(0.05, 0.12), 700, { q: 1.5 }), 0.4]), -19, 3],
+  meow:    [meow, -18, 1],
+  catBreak:[r => seq(1.75, [0, noise(r, 0.34, t => Math.min(1, t / 0.1) * (0.5 + 0.5 * Math.abs(Math.sin(t * 95))) * (t < 0.33 ? 1 : 0), sweep(700, 1100, 0.34), { q: 5 }), 0.35], // 慢慢推……停一下……
+    [0.56, noise(r, 0.12, hit(0.02, 0.001), 3600, { q: 0.6 }), 1.2], [0.56, bell(1750, 0.06, 0.4), 0.5], [0.57, bell(2430, 0.05, 0.4), 0.4], [0.56, thud(150, 0.05), 0.7], [0.58, debris(r, 0.55, 2200, 7500), 1.1], [1.18, meow(r), 0.28]), -15.5, 2],
+  // 監視器
+  camWarn: [() => seq(0.62, [0, tone(0.12, 1180, t => Math.min(1, t / 0.004) * Math.min(1, (0.12 - t) / 0.01), [[1, 1], [3, 0.22]])], [0.3, tone(0.2, 1180, t => Math.min(1, t / 0.004) * Math.min(1, (0.2 - t) / 0.01), [[1, 1], [3, 0.22]])]), -17.5, 1],
+  shutter: [r => seq(0.4, [0, noise(r, 0.02, hit(0.004, 0.0005), 3800, { q: 0.8 })], [0.0, thud(320, 0.008), 0.5], [0.075, noise(r, 0.03, hit(0.007, 0.0005), 2300, { q: 0.8 }), 0.9], [0.11, tone(0.2, sweep(420, 620, 0.2), t => 0.3 * Math.min(1, t / 0.02) * Math.min(1, (0.2 - t) / 0.03), [[1, 1], [2, 0.6], [3, 0.5]]), 0.4]), -16.5, 1],
+  // 主人回家
+  keys:    [r => { const o = make(1.3); for (let i = 0; i < 17; i++) { const at = i < 9 ? i * 0.055 + r() * 0.03 : 0.72 + (i - 9) * 0.045 + r() * 0.03, f = 2300 + r() * 3300; mix(o, tone(0.22, f, hit(0.03 + r() * 0.03, 0.0008), [[1, 1], [1.51, 0.6, 20], [2.33, 0.35, 40]]), at, 0.3 + 0.7 * r()); } return mix(o, noise(r, 0.05, hit(0.008), 1500, { q: 2 }), 1.12, 0.9); }, -17, 2],
+  door:    [r => seq(1.25, [0, noise(r, 0.04, hit(0.007), 1900, { q: 2 })], [0.0, thud(260, 0.02), 0.7], [0.12, tone(0.62, t => 210 + 170 * t + 26 * Math.sin(t * 17) + 7 * Math.sin(t * 43), t => Math.min(1, t / 0.08) * Math.min(1, (0.62 - t) / 0.15) * (0.45 + 0.55 * Math.abs(Math.sin(t * 41))), [[1, 1], [2, 0.8], [3, 0.7], [4, 0.5], [6, 0.35], [8, 0.2]]), 0.3],
+    [0.86, thud(105, 0.08), 1.3], [0.86, noise(r, 0.08, hit(0.018), 900, { q: 0.8 }), 0.9]), -16.5, 1],
+  // 審問
+  ask:     [r => { const o = seq(1.5, [0, tone(1.4, sweep(150, 74, 0.12), hit(0.32, 0.003), [[1, 1], [2, 0.9, 1.5], [3, 0.75, 2.5], [4.2, 0.45, 4], [6.1, 0.25, 8]])], [0, noise(r, 0.09, hit(0.018), 750, { q: 0.7 }), 0.9]); const d = SR * 0.083 | 0; for (let i = d; i < o.length; i++) o[i] += o[i - d] * 0.26; return o; }, -13, 1],
+  drumroll:[(r, o) => roll(r, clamp(o.dur || 1.5, 0.5, 4)), -17, 1],
+  reveal:  [r => seq(1.4, [0, thud(110, 0.13), 1.3], [0, cymbal(r, 1.2), 0.5], [0, brass(0.5, 392, t => Math.min(1, t / 0.012) * Math.exp(-t * 6), 1.1), 0.35], [0, brass(0.5, 466, t => Math.min(1, t / 0.012) * Math.exp(-t * 6), 1.1), 0.35], [0, brass(0.5, 554, t => Math.min(1, t / 0.012) * Math.exp(-t * 6), 1.1), 0.35]), -14, 1],
+  // 結果
+  caught:  [() => { const n = [[0, 0.2, 370], [0.23, 0.2, 349], [0.46, 0.75, 330]]; return seq(1.3, ...n.map(([at, l, f], i) => [at, brass(l, t => f * (i < 2 ? 1 : 1 - 0.09 * t + 0.03 * Math.sin(t * 34)), t => Math.min(1, t / 0.02) * Math.min(1, (l - t) / 0.06) * (0.6 + 0.4 * Math.abs(Math.cos(t * (i < 2 ? 14 : 17)))), 1.2)])); }, -16, 1],
+  safe:    [r => seq(0.95, [0, bell(784, 0.07, 0.3)], [0.09, bell(988, 0.07, 0.3)], [0.18, bell(1319, 0.13, 0.6)], [0.42, noise(r, 0.42, t => Math.sin(Math.PI * t / 0.42) ** 1.5, sweep(1700, 700, 0.42), { q: 2 }), 0.45]), -16.5, 1],
+  treat:   [() => seq(0.75, [0, bell(1568, 0.11, 0.6)], [0.07, bell(2093, 0.13, 0.65)]), -18, 1],
+  lose:    [() => chime([523, 466, 392], 0.13, 0.09), -18, 1],
+  win:     [r => { const F = [[0, 523, 0.14], [0.15, 523, 0.14], [0.3, 523, 0.14], [0.45, 698, 0.36], [0.85, 587, 0.17], [1.04, 698, 0.9]], o = make(2.4); for (const [at, f, l] of F) for (const [m, g] of [[1, 1], [1.26, 0.6], [0.5, 0.5]]) mix(o, brass(l, f * m, t => Math.min(1, t / 0.015) * Math.min(1, (l - t) / 0.05) * (0.7 + 0.3 * Math.exp(-t * 8)), 0.9), at, 0.4 * g); mix(o, cymbal(r, 1.3), 1.04, 0.5); return mix(o, chime([1047, 1397, 1760, 2093], 0.07, 0.1), 1.1, 0.5); }, -14.5, 1],
+  cone:    [r => seq(0.4, [0, noise(r, 0.13, t => (t / 0.13) ** 2, sweep(500, 1200, 0.13), { q: 3 }), 0.25], [0.13, tone(0.11, sweep(210, 1150, 0.055), hit(0.035, 0.002), [[1, 1], [2, 0.35]]), 1.2], [0.13, noise(r, 0.02, hit(0.003, 0.0004), 2000, { q: 1 }), 0.6]), -15.5, 1],
+  // 介面
+  tap:     [r => seq(0.09, [0, tone(0.08, sweep(520, 340, 0.04), hit(0.016, 0.001), [[1, 1], [2, 0.3]])], [0, noise(r, 0.01, hit(0.002, 0.0004), 2600, { q: 1 }), 0.25]), -23, 1],
+  grab:    [() => tone(0.13, sweep(380, 760, 0.07), hit(0.035, 0.002), [[1, 1], [2, 0.25]]), -20, 1],
+  drop:    [() => tone(0.15, sweep(620, 270, 0.09), hit(0.04, 0.002), [[1, 1], [2, 0.25]]), -20, 1],
+  deny:    [() => seq(0.3, ...[0, 0.12].map(at => [at, tone(0.1, 196, t => Math.min(1, t / 0.005) * Math.min(1, (0.1 - t) / 0.03), [[1, 1], [2, 0.7], [3, 0.5], [4, 0.25]])])), -20, 1],
+  tick:    [(r, o) => tone(0.09, o.last ? 1320 : 880, hit(0.014, 0.0008), [[1, 1], [2.7, 0.4, 60]]), -20, 1],
+  point:   [() => seq(0.16, [0, tone(0.14, sweep(560, 930, 0.05), hit(0.032, 0.002), [[1, 1], [2, 0.3], [3, 0.12]])]), -19, 1],
+  stamp:   [r => seq(0.3, [0, thud(130, 0.035), 1.2], [0.002, noise(r, 0.05, hit(0.010, 0.0006), 1100, { q: 0.8 }), 1], [0.13, noise(r, 0.06, t => Math.sin(Math.PI * t / 0.06), 2400, { q: 2 }), 0.18]), -16.5, 2],
+  notify:  [() => seq(0.5, [0, bell(1175, 0.06, 0.3)], [0.1, bell(1480, 0.09, 0.4)]), -20, 1],
+  tape:    [r => { const o = make(0.75); let ph = 0; for (let i = 0; i < 0.6 * SR; i++) { const t = i / SR, f = 500 + 1500 * (t / 0.6) + 420 * Math.sin(t * 95) + 240 * Math.sin(t * 171); ph += f / SR; o[i] = (Math.sin(ph * 6.283) + 0.4 * Math.sin(ph * 12.57)) * Math.min(1, t / 0.03) * (0.5 + 0.5 * Math.abs(Math.sin(t * 61))) * 0.5; } mix(o, noise(r, 0.6, t => 0.5 * Math.min(1, t / 0.05), 2600, { q: 1 }), 0, 0.5); return mix(mix(o, noise(r, 0.05, hit(0.008, 0.0005), 1800, { q: 1 }), 0.62, 1.6), thud(240, 0.015), 0.62, 1); }, -19, 1],
+  whoosh:  [r => noise(r, 0.38, t => Math.sin(Math.PI * t / 0.38) ** 1.5, t => 500 + 1900 * Math.sin(Math.PI * t / 0.38), { q: 1.3 }), -21, 1],
+  bell:    [() => seq(1.0, [0, bell(988, 0.16, 0.8)], [0.13, bell(784, 0.2, 0.85)]), -18, 1],
+};
+
+// 引擎事件名、順口的別名都對得到
+export const ALIAS = {
+  button: 'tap', click: 'tap', camOn: 'shutter', photo: 'shutter', catbreak: 'catBreak', cat: 'meow', footstep: 'step', countdown: 'tick', tock: 'tick',
+  drum: 'drumroll', roll: 'drumroll', hit: 'caught', miss: 'safe', free: 'safe', coin: 'treat', levelup: 'level', broken: 'break', smash: 'break',
+  camwarn: 'camWarn', camon: 'shutter', rewind: 'tape', ding: 'notify', warn: 'camWarn', bubble: 'cone', pop: 'cone', error: 'deny', phase: 'whoosh', open: 'door',
+};
+export const sfxName = n => SFX[n] ? n : ALIAS[n] || null;
+
+/** 算出一個音效的波形；同樣的 (name, opts, variant) 結果一定相同 */
+export function synthSfx(name, opts = {}, variant = 0) {
+  const n = sfxName(name); if (!n) return null;
+  const [fn, target] = SFX[n], out = fn(rng(1000 + variant * 7919 + n.length * 131), opts || {});
+  return level(fade(out, 0.0004, 0.012), target);
+}
+/** 快取用的鍵：只有真的會改變波形的選項才算 */
+export function sfxKey(name, opts, variant) {
+  const n = sfxName(name), o = opts || {};
+  return [n, n === 'chew' || n === 'break' ? matOf(o) : n === 'drumroll' ? o.dur || '' : n === 'tick' ? !!o.last : n === 'level' ? o.level | 0 : '', variant].join('|');
+}
+export const variants = name => SFX[sfxName(name)]?.[2] || 1;
+export const MATERIALS = Object.keys(CHEW);
