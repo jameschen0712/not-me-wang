@@ -47,7 +47,7 @@ export class Sound {
     const trim = c.createGain(); trim.gain.value = 0.56; comp.connect(trim); // 壓縮器會自動加約 5dB，扣回來
     const soft = c.createWaveShaper(), k = new Float32Array(2049); // 最後一道：再怎麼疊都不會破音
     for (let i = 0; i < k.length; i++) { const x = i / 1024 - 1, a = Math.abs(x); k[i] = a <= 0.7 ? x : Math.sign(x) * (0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28)); }
-    soft.curve = k; trim.connect(soft); soft.connect(c.destination); this.out = soft;
+    soft.curve = k; trim.connect(soft); soft.connect(c.destination); this.out = soft; this.ear = null;
     this.sfxBus = c.createGain(); this.sfxBus.gain.value = this.vol.sfx; this.sfxBus.connect(comp);
     this.musicBus = c.createGain(); this.musicBus.gain.value = this.vol.music * MUSIC_GAIN; this.duckBus = c.createGain(); this.musicBus.connect(this.duckBus); this.duckBus.connect(comp); this.duckEnd = 0;
   }
@@ -76,6 +76,13 @@ export class Sound {
   /** 現在喇叭是不是正在放狗叫或音效（麥克風用來提高門檻，免得自己觸發自己） */
   get busy() { return !!this.ctx && this.ctx.currentTime < this.quietAt + 0.12; }
 
+  /** 麥克風用：現在喇叭正在放的波形。沒在播就回傳 null */
+  listen() {
+    if (!this.ready) return null;
+    if (!this.ear) { this.ear = this.ctx.createAnalyser(); this.ear.fftSize = this.ctx.sampleRate > 50000 ? 4096 : 2048; this.out.connect(this.ear); this.earBuf = new Float32Array(this.ear.fftSize); }
+    this.ear.getFloatTimeDomainData(this.earBuf); return { buf: this.earBuf, rate: this.ctx.sampleRate };
+  }
+
   // ---- 播放 ----
   _buffer(key, make) {
     let b = this.bufs.get(key); if (b) return b;
@@ -83,7 +90,7 @@ export class Sound {
     b = this.ctx.createBuffer(1, p.length, SR); b.getChannelData(0).set(p); this.bufs.set(key, b); return b;
   }
   _start(buffer, { vol = 1, pan = 0, rate = 1, soft = false } = {}, at = 0) {
-    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = buffer; s.playbackRate.value = clamp(rate, 0.25, 4); g.gain.value = clamp(vol, 0, 1.5); s.connect(g);
+    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = buffer; s.playbackRate.value = clamp(rate, 0.25, 4); g.gain.value = clamp(vol, 0, 1.5); s.connect(g); s.out = g;
     let tail = g; if (pan && c.createStereoPanner) { tail = c.createStereoPanner(); tail.pan.value = clamp(pan, -1, 1); g.connect(tail); }
     tail.connect(this.sfxBus); s.start(at);
     if (this.voices.size >= MAX_VOICES) { const first = this.voices.values().next().value; this.voices.delete(first); try { first.stop(); } catch { /* 已停 */ } }
@@ -110,9 +117,23 @@ export class Sound {
   bark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, pan = 0, vol = 1 } = {}) {
     if (!this.ready) return;
     const now = this.ctx.currentTime, b0 = this.lastBark[dogId], quick = b0 && now >= b0.t && now - b0.t < 1.8, n = quick ? b0.n + 1 : 0;
+    vol *= n < 4 ? 1 : Math.max(0.35, 1 - (n - 3) * 0.13); // 連按不停：越叫越小聲，停一下就恢復
     this.lastBark[dogId] = { t: now, n }; // 連續叫：招牌句 → 短 → 短 → 招牌句……
     const p = synthBark(dogId, { loud, pitch, dur, seed: Math.random() * 2 ** 32, short: n % 3 > 0 }), b = this.ctx.createBuffer(1, p.length, SR);
     b.getChannelData(0).set(p); this._start(b, { vol, pan }); this._duck(b.duration);
+  }
+  /**
+   * 按住叫：一按就出聲，按多久叫多久，上下滑動音高跟著變。回傳 { set(pitch), end() }；end() 會收尾並回傳叫了幾秒。
+   * 給「汪」鍵用：放開後把 dur 送給房主就好，自己這邊不要再播一次。
+   */
+  hold(dogId, { pitch = 0.5, loud = 0.8, max = 1.3 } = {}) {
+    if (!this.ready) return { set() {}, end() { return 0; } };
+    const c = this.ctx, t0 = c.currentTime, p = synthBark(dogId, { loud, pitch, dur: max, seed: Math.random() * 2 ** 32, held: true }), b = c.createBuffer(1, p.length, SR); b.getChannelData(0).set(p);
+    const s = this._start(b, {}), end0 = this.quietAt; this._duck(max); let done = 0;
+    return {
+      set: v => { if (!done) s.playbackRate.setTargetAtTime(clamp(2 ** ((clamp(+v || 0) - pitch) * 1.5), 0.4, 2.5), c.currentTime, 0.04); },
+      end: () => { if (done) return done; done = Math.min(max, Math.max(0.12, c.currentTime - t0)); const t = Math.max(c.currentTime, t0 + 0.13); s.out.gain.setTargetAtTime(0, t, 0.035); try { s.stop(t + 0.25); } catch { /* 已經叫完 */ } if (this.quietAt === end0) this.quietAt = t + 0.1; return done; },
+    };
   }
   /** 問話反應期每格呼叫，給尾巴位置 -1..1；甩得大才會「咻」，幅度越大越高。壓住就沒聲音。 */
   tail(v) { if (!this.ready) return; const a = (this.tailer ||= createTail())(v, this.ctx.currentTime); if (a) this.play('wag', { amp: a }); }

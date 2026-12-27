@@ -42,6 +42,10 @@ try:
         r = pg.evaluate("()=>{const s=preview.sound;s.music('mischief');const a=s.song;s.music('mischief',{rate:1.4});return a===s.song&&s.rate===1.4}"); check('加速不重頭', r)
         # 狗叫時配樂讓開，叫完回來
         time.sleep(.5); pg.evaluate("preview.sound.bark('awoo',{loud:.7,pitch:.5,dur:.5})"); time.sleep(.3); d = pg.evaluate('preview.sound.duckBus.gain.value'); time.sleep(3); u = pg.evaluate('preview.sound.duckBus.gain.value'); check('狗叫時配樂讓開再回來', d < .5 and u > .95, (round(d, 2), round(u, 2)))
+        # 按住叫：一按就響、滑動變音高、放開就收；連按越來越小聲
+        pg.evaluate("preview.sound.music(null)"); time.sleep(1.2); pg.evaluate("window.H=preview.sound.hold('mochi',{pitch:.3})"); time.sleep(.12); a = pg.evaluate('tap()')['db']; time.sleep(.3); pg.evaluate("H.set(.9)"); time.sleep(.3); r = pg.evaluate("({d:H.end(),v:preview.sound.voices.size})"); time.sleep(1.3); z = pg.evaluate("({db:tap().db,n:preview.sound.voices.size,busy:preview.sound.busy})")
+        check('按住叫：馬上出聲、放開就停、回報長度', a > -60 and .6 < r['d'] < 1.0 and z['db'] < -60 and z['n'] == 0 and not z['busy'], (round(a), r, z))
+        v = pg.evaluate("()=>{const s=preview.sound,o=s._start,l=[];s._start=function(b,x,y){l.push(x.vol);return o.call(s,b,x,y)};for(let i=0;i<9;i++)s.bark('yuan',{loud:.7,pitch:.5,dur:.2});delete s._start;return l}"); check('連按同一隻：後面越來越小聲', v[0] == 1 and v[-1] < .5, [round(x, 2) for x in v]); time.sleep(2); pg.evaluate("preview.sound.music('truth')"); time.sleep(.5)
         # 尾巴
         TAIL = "a=>new Promise(res=>{const s=preview.sound,o=s.play;let n=0;s.play=(...x)=>{if(x[0]==='wag')n++;return o.apply(s,x)};const t0=performance.now();const f=()=>{const t=(performance.now()-t0)/1000;if(t>2){delete s.play;return res(n)}s.tail(a*Math.sin(t*9));requestAnimationFrame(f)};f()})"
         a, z = pg.evaluate(TAIL, .1), pg.evaluate(TAIL, .9); check('尾巴壓住沒聲音、失控才咻', a == 0 and 3 <= z <= 8, (a, z)); time.sleep(.4); check('甩尾聲不會讓麥克風變遲鈍', not pg.evaluate('preview.sound.busy'))

@@ -2,24 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDetector, detectPitch, decimate } from '../src/audio/voice-core.js';
 import { SR, SVF, TAU, make, mix, noise, rng, undb, hit } from '../src/audio/dsp.js';
+import { syllable, room, setDb, speech } from './voice_synth.mjs';
+import { synthBark } from '../src/audio/bark.js';
+import { renderTune } from '../src/audio/tunes.js';
+import { DOGS } from '../src/data.js';
 
-// ---- 合成測試素材 ----
-const F = { a: [800, 1250, 2500], i: [300, 2300, 3000], u: [330, 850, 2300], o: [500, 900, 2400], e: [500, 1800, 2500] };
-/** 一個音節：子音氣音＋帶共振峰的母音 */
-function syllable(r, f0, sec, vowel, { h = 0.03, slope = -0.15, amp = 1 } = {}) {
-  const o = make(sec + h), fs = F[vowel].map((f, i) => new SVF(f, [7, 9, 10][i])); let ph = 0;
-  mix(o, noise(r, h, t => Math.sin(Math.PI * t / h) * 0.12, 3500, { q: 0.7 }), 0);
-  for (let i = 0; i < sec * SR; i++) {
-    const t = i / SR, u = t / sec; ph += f0 * (1 + slope * u + 0.01 * Math.sin(TAU * 5 * t)) / SR; if (ph > 1) ph -= 1;
-    const g = (1 - ph) ** 3 + 0.02 * (r() - 0.5); // 聲帶脈衝
-    const y = fs[0].run(g).bp + fs[1].run(g).bp * 0.6 + fs[2].run(g).bp * 0.3;
-    o[i + (h * SR | 0)] += y * Math.sin(Math.PI * Math.min(1, u * 5) / 2) * Math.min(1, (1 - u) * 4) * amp;
-  }
-  return o;
-}
-const room = (r, sec, db) => { const o = make(sec), g = undb(db) * 1.7; let lp = 0; for (let i = 0; i < o.length; i++) { lp += ((r() * 2 - 1) - lp) * 0.3; o[i] = lp * g * 2; } return o; };
-const rms = o => { let s = 0; for (const v of o) s += v * v; return Math.sqrt(s / o.length); };
-const setDb = (o, db) => { const g = undb(db) / rms(o); for (let i = 0; i < o.length; i++) o[i] *= g; return o; };
+// 合成測試素材在 voice_synth.mjs
 /** 把整段聲音像真的麥克風那樣餵進去，回傳所有事件（含時間） */
 function listen(sig, { det = createDetector(), rate = SR, jitter = 0, busy = false } = {}) {
   const out = [], r = rng(9), N = 2048;
@@ -28,11 +16,6 @@ function listen(sig, { det = createDetector(), rate = SR, jitter = 0, busy = fal
 }
 /** 1 秒安靜 → 內容 → 1 秒安靜 */
 function scene(seed, content, bg = -65) { const r = rng(seed), o = room(r, content.length / SR + 2.2, bg); return mix(o, content, 1.1); }
-function speech(r, f0, n, { rate = 4.2, db = -26 } = {}) {
-  const o = make(n / rate + 0.5); let at = 0;
-  for (let i = 0; i < n; i++) { const d = (0.7 + 0.5 * r()) / rate; mix(o, syllable(r, f0 * (0.88 + 0.28 * r()), d * 0.82, 'aiuoe'[r() * 5 | 0], { slope: -0.25 + 0.4 * r(), amp: 0.7 + 0.5 * r() }), at); at += d; }
-  return setDb(o.subarray(0, (at + 0.05) * SR | 0), db);
-}
 
 test('音高偵測：70～1000Hz 誤差 2% 內；48k 與 44.1k 都行', () => {
   for (const rate of [44100, 48000]) for (const f of [80, 110, 180, 300, 520, 900]) {
@@ -93,4 +76,43 @@ test('有背景噪音時說話仍然聽得到；計時器抖動、背景暫停�
 test('自己的喇叭正在播時門檻變高：漏進來的小聲音不會自問自答', () => {
   const s = scene(13, speech(rng(13), 300, 10, { db: -45 }), -58);
   const a = listen(s).length, b = listen(s, { busy: true }).length; assert.ok(a >= 4 && b <= a / 3, `${a} → ${b}`);
+});
+
+/**
+ * 真的把迴圈接起來：麥克風聽到 → 狗叫 → 喇叭放出來 → 又漏進麥克風。
+ * leak：喇叭到麥克風差幾 dB（0＝音量開到底又沒有消回音；-40＝消回音正常）
+ */
+const TUNES = {};
+function loop({ leak, delay = 0.09, dog = 'yuan', tune = 'mischief', user = -24, sec = 18, others = true, vol = 1, talk = [[4, 7]], seed = 1, jump = null }) {
+  const r = rng(seed), n = sec * SR | 0, out = new Float32Array(n + SR * 4), mic = room(r, sec, -62), m = TUNES[tune] ||= renderTune(tune); for (let i = 0; i < n; i++) out[i] = m[i % m.length] * 0.36 * vol;
+  for (const [a, b] of talk) mix(mic, speech(r, 175, Math.floor((b - a) * 4), { db: user }), a);
+  if (others) for (const [k, t] of [9, 9.7, 10.2, 12, 12.4, 14, 15.1].entries()) mix(out, synthBark(DOGS[k % 6].id, { loud: 0.8, pitch: 0.5, dur: 0.35, seed: k }), t, vol);
+  const det = createDetector(), hp = new SVF(320, 0.7), pk = new SVF(1800, 1.5), N = 2048, D = delay * SR | 0, ev = []; let done = 0;
+  for (let t = 0.05; t < sec; t += 0.02) {
+    const e = t * SR | 0; for (; done < e; done++) { const x = done >= D ? Math.tanh(out[done - D]) : 0, h = hp.run(x).hp; mic[done] += (h + pk.run(h).bp * 0.8) * undb(jump && done / SR > jump[0] ? jump[1] : leak); }
+    const spk = Float32Array.from(out.subarray(e - N, e), Math.tanh);
+    for (const b of det.push(mic.subarray(e - N, e), SR, t, { buf: spk, rate: SR }).barks) { ev.push({ ...b, t }); mix(out, synthBark(dog, { ...b, seed: ev.length }), t + 0.02, vol); }
+  }
+  ev.det = det; return ev;
+}
+test('不會自己觸發自己：喇叭漏音 0～-40dB、延遲 40～250ms、配樂＋別隻狗叫，人閉嘴後就安靜', () => {
+  const bad = [], self = e => e.filter(x => x.t > 7.6).length;
+  for (const leak of [0, -6, -12, -20, -40]) for (const [k0, delay] of [0.04, 0.12, 0.25].entries()) { const dog = ['yuan', 'chili', 'awoo'][(k0 - Math.round(leak / 6) + 9) % 3], e = loop({ leak, delay, dog, seed: 3 }), k = self(e); if (k > 1) bad.push(`漏 ${leak}dB 延遲 ${delay} ${dog}：${k} 聲`); }
+  for (const tune of ['lobby', 'interrogate', 'truth']) for (const leak of [0, -12]) { const k = self(loop({ leak, tune, seed: 4 })); if (k > 1) bad.push(`${tune} ${leak}：${k}`); }
+  assert.deepEqual(bad, []);
+});
+test('沒人說話、只有配樂和別隻狗叫：不會自己開口', () => {
+  for (const leak of [0, -10, -25]) { const e = loop({ leak, talk: [], seed: 5 }); assert.ok(e.length <= 1, `漏 ${leak}：${e.length} 聲 ${e.map(x => x.t.toFixed(1))}`); }
+});
+test('最壞情況（沒有消回音，遊戲中音量從幾乎沒聲按到最大）：3 秒內自己學會停下來，不會無限連環叫', () => {
+  const e = loop({ leak: -40, jump: [9, 0], seed: 6, sec: 20 }).filter(x => x.t > 9); assert.ok(e.length <= 6 && e.every(x => x.t < 12), `${e.length} 聲 ${e.map(x => x.t.toFixed(1))}`);
+});
+test('喇叭開著也聽得到真人：有消回音時留下八成以上；音量很大又沒消回音時也還叫得出三成', () => {
+  const clean = loop({ leak: -90, others: false, vol: 0, talk: [[4, 10]], seed: 7 }).length;
+  for (const [leak, want] of [[-40, 0.8], [-25, 0.6], [-14, 0.3]]) { const k = loop({ leak, others: false, talk: [[4, 10]], seed: 7 }).length; assert.ok(k >= clean * want, `漏 ${leak}：${k}／${clean}`); }
+});
+test('forget：把別人的聲音忘掉後，「平常的你」不會被帶歪', () => {
+  const det = createDetector(), r = rng(8); let base = 0; const run = s => { const o = room(rng(8), 1 + s.length / SR, -65); mix(o, s, 0.4); const ev = []; for (let t = 0.05; t < o.length / SR; t += 0.02) { const e = t * SR | 0; ev.push(...det.push(o.subarray(e - 2048, e), SR, base + t).barks); } base += o.length / SR; return ev; };
+  for (let i = 0; i < 6; i++) run(setDb(syllable(r, 170, 0.25, 'a'), -28)); for (let i = 0; i < 10; i++) for (const b of run(setDb(syllable(r, 330, 0.25, 'a'), -38))) det.forget(b.n);
+  const [me] = run(setDb(syllable(r, 170, 0.25, 'a'), -28)); assert.ok(Math.abs(me.pitch - 0.5) < 0.08 && Math.abs(me.loud - 0.5) < 0.12, JSON.stringify(me)); assert.ok(Math.abs(me.hz - 157) < 12, String(me.hz)); // 170Hz 起音、尾音下滑 15%;
 });

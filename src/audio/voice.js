@@ -1,4 +1,4 @@
-// 麥克風 → 狗叫事件。聲音只在這台裝置的記憶體裡算一算就丟掉：不錄音、不上傳，對外只有 loud／pitch／dur 三個數字。
+// 麥克風 → 狗叫事件。聲音只在這台裝置的記憶體裡算一算就丟掉：不錄音、不上傳，對外只有幾個數字：loud／pitch／dur（叫聲）與 snr／hz（判斷是不是隔壁的人在叫）。
 import { createDetector } from './voice-core.js';
 import { sound } from './sound.js';
 
@@ -53,7 +53,7 @@ export async function createVoice({ onBark, onLevel } = {}) {
     if (muted || ctx.state !== 'running') { if (shown) onLevel?.(shown = 0); return; }
     if (buf.length !== an.fftSize) buf = new Float32Array(an.fftSize);
     an.getFloatTimeDomainData(buf);
-    const { level, barks } = det.push(buf, ctx.sampleRate, ctx.currentTime, sound.busy);
+    const { level, barks } = det.push(buf, ctx.sampleRate, ctx.currentTime, sound.listen() || sound.busy);
     if (Math.abs(level - shown) > 0.01 || (!level && shown)) onLevel?.(shown = level < 0.02 ? 0 : level);
     for (const b of barks) onBark?.(b);
   }, 20);
@@ -68,6 +68,8 @@ export async function createVoice({ onBark, onLevel } = {}) {
     },
     /** 靜音：連分析都停（不是只有不送出）。 */
     setMuted(v) { muted = !!v; stream.getAudioTracks().forEach(t => { t.enabled = !muted; }); det.reset(); if (muted) onLevel?.(shown = 0); },
+    /** 房主判定這一聲是隔壁的人叫的 */
+    forget(n) { det.forget(n); },
     get muted() { return muted; },
   };
 }

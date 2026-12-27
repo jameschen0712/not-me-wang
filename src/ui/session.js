@@ -3,6 +3,7 @@
 import { Game, hostRoom, joinRoom } from './deps.js'
 import { DOGS, RULES } from '../data.js'
 import { store } from './dom.js'
+import { createArbiter, createQuota } from '../net/crosstalk.js'
 
 const BOT_NAMES = ['阿福', '來旺', '小虎', '多多', '旺財', '肉包', '布丁']
 const SNAP = 1 / 14            // 對外送畫面的間隔（秒）
@@ -32,7 +33,7 @@ function ticker(ms, fn) {
 
 export class HostSession extends Base {
   constructor({ name, dog, online }) {
-    super(); this.host = true; this.online = online; this.me = 'p0'; this.game = null; this.speed = 1; this.sent = {}; this.nb = 0
+    super(); this.host = true; this.arb = createArbiter(); this.quota = createQuota(); this.online = online; this.me = 'p0'; this.game = null; this.speed = 1; this.sent = {}; this.nb = 0
     this.lobby = { code: null, solo: !online, hostId: 'p0', mode: store.get('mode', 'full'), together: false, playing: false,
       players: [{ id: 'p0', name: cleanName(name), dog: dog || 'yuan', bot: false, mic: false, on: true }] }
   }
@@ -69,14 +70,33 @@ export class HostSession extends Base {
     else if (m.k === 'mic') this.setMic(pid, !!m.on)
     else if (m.k === 'yap') this.yap(pid, m)
   }
-  input(pid, m) { if (this.game && m && typeof m === 'object') this.game.input(pid, m) }
+  input(pid, m) { if (!this.game || !m || typeof m !== 'object') return; m.t === 'bark' ? this.hear(pid, m) : this.game.input(pid, m) }
+  // 每一聲叫都先過這裡。坐在一起又開麥時，同一個人的聲音會被好幾支手機聽到，等 0.25 秒比一比，只留真正叫的那隻
+  hear(pid, m) {
+    const now = performance.now() / 1000, p = this.player(pid), playing = this.game && this.view && this.view.phase !== 'final', ref = !!m.ref || (playing && pid === this.view.ownerId)
+    const shared = this.lobby.together && p && p.mic && this.arb.push(pid, m, now, ref)
+    if (!shared) { if (!ref) this.pass(pid, m, now); return }
+    this.arb.hurry(this.lobby.players.filter(q => q.mic && q.on && !q.bot).length, now); this.settle()
+  }
+  settle() {
+    clearTimeout(this.arbT); const now = performance.now() / 1000, o = this.arb.tick(now)
+    for (const x of o.pass) this.pass(x.pid, x.bark, now)
+    for (const x of o.hush) if (x.pid === this.me) this.emit('hush', x.bark.n); else this.net && this.net.send(x.pid, { k: 'hush', n: x.bark.n })
+    const wait = this.arb.next(now); if (wait != null) this.arbT = setTimeout(() => this.settle(), Math.max(8, wait * 1000 + 2))
+  }
+  pass(pid, m, now) {
+    if (!this.quota(pid, now, m.snr != null ? 2 : 1)) return   // 連按、洗版：超過額度就不轉給大家
+    if (this.game && this.view && this.view.phase !== 'final') this.game.input(pid, { t: 'bark', loud: m.loud, pitch: m.pitch, dur: m.dur }); else this.tell(pid, m)
+  }
   send(m) { this.input(this.me, m) }
   // 大廳試叫
-  yap(pid, m) {
+  yap(pid, m) { this.hear(pid, m) }
+  tell(pid, m) {
     const o = { k: 'yap', id: pid, loud: +m.loud || 0, pitch: +m.pitch || 0, dur: +m.dur || 0.3 }
     this.net && this.net.broadcast(o); if (pid !== this.me) this.emit('yap', o)
   }
-  bark(b) { if (this.game && this.view && this.view.phase !== 'final') this.send({ t: 'bark', ...b }); else this.yap(this.me, b) }
+  bark(b) { this.hear(this.me, b) }
+  refer(b) { this.hear(this.me, { ...b, ref: 1 }) }   // 主人的手機聽到主人說話：只拿來比對，不會讓狗叫
   setDog(pid, dog) { const p = this.player(pid); if (!p || this.lobby.playing || !DOGS.some(d => d.id === dog)) return
     const o = this.lobby.players.find(q => q.dog === dog); if (o && o !== p) { if (!o.bot) return; o.dog = p.dog } p.dog = dog; this.sync() }
   pickDog(dog) { this.setDog(this.me, dog) }
@@ -137,7 +157,7 @@ export class HostSession extends Base {
     if (v.office) once(v.office, 'photo', 'p' + v.round); if (v.court) once(v.court, 'photo', 'p' + v.round)
     return v
   }
-  close() { this.stopLoop && this.stopLoop(); this.net && this.net.close(); this.net = null; this.game = null }
+  close() { clearTimeout(this.arbT); this.stopLoop && this.stopLoop(); this.net && this.net.close(); this.net = null; this.game = null }
 }
 
 export class GuestSession extends Base {
@@ -152,6 +172,7 @@ export class GuestSession extends Base {
     if (m.k === 'lobby') { this.lobby = m.lobby; this.me = m.you; this.emit('lobby', this.lobby) }
     else if (m.k === 'v') { this.fill(m.v); const first = !this.view; this.take(m.v, m.ev); if (first) this.emit('start') }
     else if (m.k === 'yap') { if (m.id !== this.me) this.emit('yap', m) }
+    else if (m.k === 'hush') this.emit('hush', m.n)   // 剛剛那聲是隔壁的人叫的：把自己的狗收掉
     else if (m.k === 'tolobby') { this.view = null; this.emit('tolobby') }
     else if (m.k === 'full') { this.ended = true; this.emit('full') }
   }
@@ -162,6 +183,7 @@ export class GuestSession extends Base {
   put(m) { try { this.net && this.net.send(m) } catch { /* 斷線中 */ } }
   send(m) { this.put({ k: 'in', m }) }
   bark(b) { if (this.view && this.view.phase !== 'final') this.send({ t: 'bark', ...b }); else this.put({ k: 'yap', ...b }) }
+  refer(b) { this.bark({ ...b, ref: 1 }) }
   pickDog(dog) { this.put({ k: 'dog', dog }) }
   mic(on) { this.put({ k: 'mic', on }) }
   // 房主多久沒消息了（手機鎖屏、切走）

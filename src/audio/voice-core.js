@@ -21,9 +21,51 @@ export function detectPitch(x, rate, fmin = 75, fmax = 1100) {
   return { f: rate / (p + off), clear: b };
 }
 
+/** 去掉手機喇叭放不出來的低音，算音量（dB） */
+export function levelDb(x, rate) {
+  const k = Math.exp(-2 * Math.PI * 300 / rate); let px = 0, y = 0, e = 0;
+  for (const v of x) { y = k * (y + v - px); px = v; e += y * y; }
+  return 10 * Math.log10(e / (x.length || 1) + 1e-10);
+}
+
+/**
+ * 認得自己喇叭的聲音。每格餵「現在正要放出去的波形」，它會：
+ * 1) 學會這支手機喇叭漏進麥克風多少（跟音量鍵、有沒有戴耳機、消回音好不好有關），門檻跟著抬高
+ * 2) 記住剛剛放出去的音高，麥克風聽到一樣的音高又不夠大聲，就當作是自己
+ */
+function createEcho() {
+  let out = [], mic = [], fast = [], slow = [], human = -9; const HOLD = 0.4; // 喇叭到麥克風的延遲（含多數藍牙）都在 0.4 秒內
+  const pick = (a, q) => [...a].sort((x, y) => x - y)[Math.floor(a.length * q)], hasF = f => { for (const o of out) if (o.f) { const r = Math.abs(Math.log2(f / o.f)); if (r < 0.045 || Math.abs(r - 1) < 0.03) return true; } return false; };
+  return {
+    top: -100, leak: -6,
+    push(buf, rate, t) {
+      const d = buf ? decimate(buf, rate) : null, db = d ? levelDb(d.x, d.rate) : -100, f = db > -62 ? detectPitch(d.x, d.rate) : null;
+      out.push({ t, db, f: f && f.clear > 0.5 ? f.f : 0 }); while (out[0].t < t - HOLD) out.shift();
+      this.top = -100; for (const o of out) if (o.db > this.top) this.top = o.db;
+    },
+    /** 學漏音量。f＝麥克風聽到的音高（沒有就 0）；音高跟喇叭對不起來＝有真人在講話，那段不拿來學 */
+    learn(t, micDb, f) {
+      if (f && !hasF(f)) human = t;
+      mic.push({ t, db: micDb }); while (mic[0].t < t - HOLD) mic.shift();
+      if (this.top < -56) return;
+      let m = -100; for (const o of mic) if (o.db > m) m = o.db; const r = m - this.top;
+      if (t - human > HOLD + 0.05) { fast.push(r); if (fast.length > 70) fast.shift(); }
+      slow.push(r); if (slow.length > 900) slow.shift();
+      // 還沒學夠之前假設漏很大；之後看最近約 1.5 秒，再用 20 秒的低標保底（音高偶爾會對不起來）
+      this.leak = fast.length < 25 ? Math.max(-6, fast.length ? fast[fast.length - 1] : -6) : Math.min(12, Math.max(pick(fast, 0.6), slow.length > 300 ? pick(slow, 0.2) : -99));
+    },
+    /** 預計漏進來的音量 */
+    get expect() { return this.top > -56 ? this.top + this.leak : -100; },
+    matches: hasF,
+  };
+}
+
 export const TUNING = {
   over: 10,        // 比底噪大幾 dB 才算出聲
-  busyOver: 9,     // 自己的喇叭正在播狗叫時，再多要求幾 dB
+  busyOver: 9,     // 自己的喇叭正在播狗叫時，再多要求幾 dB（沒有喇叭波形可比對時用）
+  echoOver: 7,     // 要比「自己喇叭漏進來的」大幾 dB
+  echoSame: 20,    // 音高跟喇叭正在放的一樣時，要大幾 dB 才算真人
+  quiet: -65,      // 底噪低於這個就當成這個（降噪會把底噪壓到假的低）
   minDb: -58,      // 絕對最小音量
   clear: 0.72,     // 音高清楚程度
   minLen: 0.07,    // 有音高的部分至少多長（鍵盤、碰撞聲過不了）
@@ -33,10 +75,15 @@ export const TUNING = {
   dip: 4.5,        // 音量掉多少 dB 算音節凹處
 };
 
-/** 建立偵測器。push(buf, rate, t, busy) → { level, barks:[{loud,pitch,dur}] } */
+/**
+ * 建立偵測器。push(buf, rate, t, speaker) → { level, barks:[{loud,pitch,dur,snr,hz,n}] }
+ * speaker：{buf, rate}＝喇叭正在放的波形（最準）；或 true／false＝有沒有在播。
+ * snr、hz 給串音裁判用；n 是流水號，被裁掉時呼叫 forget(n)，別人的聲音才不會混進「平常的你」。
+ */
 export function createDetector(opts = {}) {
   const K = { ...TUNING, ...opts };
-  let hist = [], floor = -60, begun = -1, seg = null, lastEnd = -9, meanLog = 0, nPitch = 0, avgDb = -30, nLoud = 3, lastF = 0, level = 0, lastT = -1;
+  let hist = [], floor = -60, begun = -1, seg = null, lastEnd = -9, meanLog = 0, nPitch = 0, avgDb = -30, nLoud = 3, lastF = 0, level = 0, lastT = -1, serial = 0, undo = [];
+  const echo = createEcho();
 
   function finish(t, out) {
     const s = seg; seg = null; lastEnd = t;
@@ -44,15 +91,17 @@ export function createDetector(opts = {}) {
     s.fs.sort((a, b) => a - b);
     const lg = Math.log2(s.fs[s.fs.length >> 1]);
     if (!nPitch) meanLog = lg;
+    const was = { n: ++serial, meanLog, avgDb };
     const pitch = clamp(0.5 + (lg - meanLog) / 2);           // 高八度＝1，低八度＝0
     const w = Math.max(0.03, 1 / ++nPitch); meanLog += clamp(lg - meanLog, -0.5, 0.5) * w; // 故意裝聲音不會馬上變成「平常的你」
     const loud = clamp(0.5 + (s.top - avgDb) / 28);
     avgDb += (s.top - avgDb) * Math.max(0.03, 1 / ++nLoud);
-    out.push({ loud: +loud.toFixed(3), pitch: +pitch.toFixed(3), dur: +clamp(s.lastV - s.t0 + 0.03, 0.12, 0.7).toFixed(3) });
+    was.dm = meanLog - was.meanLog; was.da = avgDb - was.avgDb; undo.push(was); if (undo.length > 12) undo.shift();
+    out.push({ n: serial, hz: Math.round(2 ** lg), snr: +Math.max(0, s.top - Math.max(floor, K.quiet)).toFixed(1), loud: +loud.toFixed(3), pitch: +pitch.toFixed(3), dur: +clamp(s.lastV - s.t0 + 0.03, 0.12, 0.7).toFixed(3) });
   }
 
   return {
-    push(buf, rate, t, busy = false) {
+    push(buf, rate, t, speaker = false) {
       const barks = [], dt = lastT < 0 ? 0.02 : clamp(t - lastT, 0, 0.1); if (t <= lastT) return { level, barks }; 
       if (lastT >= 0 && t - lastT > 0.5) { seg = null; hist = []; begun = -1; } // 剛從背景回來，重新聽底噪
       lastT = t; if (begun < 0) begun = t;
@@ -63,10 +112,12 @@ export function createDetector(opts = {}) {
       let min = 0; for (const h of hist) if (h[1] < min) min = h[1];
       const early = t - begun < 1; // 剛開麥還不知道環境多吵，先保守一點
       floor = clamp(early ? Math.max(min, -62) : min, -80, -26);
-      const need = Math.max(floor + K.over, K.minDb) + (busy ? K.busyOver : 0), loudEnough = dB > need;
-      const p = loudEnough ? detectPitch(x, d.rate) : { f: 0, clear: 0 };
+      const ref = speaker && speaker.buf, high = ref ? levelDb(x, d.rate) : 0, base = Math.max(floor + K.over, K.minDb) + (speaker === true ? K.busyOver : 0);
+      const heard = dB > base ? detectPitch(x, d.rate) : { f: 0, clear: 0 };
+      if (ref) { echo.push(speaker.buf, speaker.rate, t); echo.learn(t, high, heard.clear > K.clear ? heard.f : 0); }
+      const over = ref ? high - echo.expect : 99, p = over > K.echoOver ? heard : { f: 0, clear: 0 };
       const steady = !lastF || Math.abs(Math.log2(p.f / lastF)) < 0.35;
-      const voiced = p.clear > K.clear && p.f > 0; lastF = voiced ? p.f : 0;
+      const voiced = p.clear > K.clear && p.f > 0 && (over > K.echoSame || !echo.matches(p.f)); lastF = voiced ? p.f : 0;
       level += (clamp((dB - floor - 4) / 34) - level) * (dB - floor > level * 34 ? 0.6 : 0.2);
 
       if (voiced && steady) {
@@ -84,6 +135,9 @@ export function createDetector(opts = {}) {
       }
       return { level: clamp(level), barks };
     },
+    /** 這一聲其實是別人的：把它對「平常的你」的影響拿掉 */
+    forget(n) { const u = undo.find(x => x.n === n); if (!u) return; undo = undo.filter(x => x !== u); meanLog -= u.dm; avgDb -= u.da; nPitch = Math.max(1, nPitch - 1); nLoud = Math.max(3, nLoud - 1); },
+    get leak() { return echo.leak; },
     reset() { seg = null; hist = []; begun = -1; level = 0; },
     get floor() { return floor; },
   };
