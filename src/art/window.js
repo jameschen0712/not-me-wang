@@ -5,7 +5,7 @@ import { INK, TAU, blob, cached, clamp, deviceScale, dot, hash, lerp, line, oval
 const FONT = '"PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei","Heiti TC",sans-serif';
 const K = [
   { name: '客廳', cur: '#d9694f', dark: '#b34a36', hi: '#ee8d70', glow: '#ffd98a', glow2: '#f6a95c', frame: '#fff3dc', sign: '#c23a30' },
-  { name: '廚房', cur: '#f1cf57', dark: '#d2a52c', hi: '#fff0a8', glow: '#fff6c9', glow2: '#cfe0a0', frame: '#fffdf4', sign: '#4f8a4c' },
+  { name: '廚房', cur: '#f1cf57', dark: '#d2a52c', hi: '#fff0a8', glow: '#fff6c9', glow2: '#cfe0a0', ink: '#6b3f0c', frame: '#fffdf4', sign: '#4f8a4c' },
   { name: '臥室', cur: '#7d74b8', dark: '#5b5394', hi: '#a49cd8', glow: '#ffdcb0', glow2: '#a48fc6', frame: '#f1ecf8', sign: '#5b4fa0' },
 ];
 const WORDS = [['沙沙……', '窸窣……'], ['咔嗞！', '咔咔咔'], ['匡啷！', '砰！']];
@@ -81,10 +81,10 @@ export function drawWindow(ctx, x, y, w, h, o = {}) {
     let dogX = mid;
     if (noise > 0.06 && e < 0.5) {
       const beat = t * (0.7 + noise * 0.5), n = Math.floor(beat), p = beat - n, which = noise > 0.62 ? (n % 2 ? 0 : 2) : noise > 0.28 ? 1 + (n % 2) : 1, dir = hash(n * 3 + i) > 0.5 ? 1 : -1;
-      const run = which === 1, cx = run ? mid + dir * lerp(-0.62, 0.62, p) * P.w : mid + (hash(n + 7 * i) - 0.5) * P.w * 0.46, push = run ? 1 : Math.sin(clamp(p * 1.15) * Math.PI) ** 0.5, S = u * (0.72 + noise * 0.36) * Math.min(1.3, P.h / u / 104) * (0.7 + 0.3 * push), base = P.y + P.h + (run ? -2 : 8) * u + (which === 0 ? (1 - push) * 60 * u : 0);
+      const run = which === 1, cx = run ? mid + dir * lerp(-0.62, 0.62, p) * P.w : mid + (hash(n + 7 * i) - 0.5) * P.w * 0.46, push = run ? 1 : Math.sin(clamp(p * 1.15) * Math.PI) ** 0.5, S = u * (0.72 + noise * 0.36) * Math.min(1.5, P.h / u / 104) * (0.7 + 0.3 * push), base = P.y + P.h + (run ? -2 : 8) * u + (which === 0 ? (1 - push) * 60 * u : 0);
       dogX = cx;
       ctx.save(); ctx.translate(cx + Math.sin(t * 37) * 2.2 * u * noise, base + (run ? -Math.abs(Math.sin(t * 13)) * 6 * u : 0)); ctx.scale(S * dir, S); if (which === 2) ctx.rotate(Math.sin(t * 21) * 0.09);
-      ctx.globalAlpha = clamp(0.46 + noise * 0.36) * (run ? Math.min(1, Math.sin(p * Math.PI) * 3) : push); const ink = i === 1 ? '#8a5a1c' : i === 2 ? '#2c2558' : '#5e1d16'; blob(ctx, DOGS[which], ink);
+      ctx.globalAlpha = clamp(0.46 + noise * 0.36) * (run ? Math.min(1, Math.sin(p * Math.PI) * 3) : push); const ink = i === 1 ? '#7a4a12' : i === 2 ? '#2c2558' : '#5e1d16'; blob(ctx, DOGS[which], ink);
       if (which === 0 && noise > 0.5) { // 整隻撲上來：布料繃緊、兩個腳印凸出來
         withPen({ ink }, () => { for (const q of [-1, 1]) { shape(ctx, oval(q * 46, -56, 13, 12, q + 3), { fill: c.hi, w: 4 }); for (const a of [-0.8, 0, 0.8]) dot(ctx, q * 46 + a * 8, -61 + Math.abs(a) * 3, 2.6, ink); for (const a of [-0.9, -0.3, 0.3]) line(ctx, [[q * (60 + Math.abs(a) * 2), -56 + a * 16], [q * 82, -56 + a * 34]], 4, ink, 0.8, 0.2); } });
       }
@@ -97,7 +97,8 @@ export function drawWindow(ctx, x, y, w, h, o = {}) {
     shape(ctx, [[P.x, P.y, 1], [P.x + P.w, P.y, 1], [P.x + P.w, P.y + P.h, 1], [P.x, P.y + P.h, 1]], { w: 4 * u, n: 3 });
     // 玻璃反光
     if (e < 0.6) { ctx.globalAlpha = 0.24 * (1 - e); blob(ctx, [[P.x + 10 * u, P.y + 8 * u, 1], [P.x + 30 * u, P.y + 8 * u, 1], [P.x + 12 * u, P.y + 44 * u, 1], [P.x + 6 * u, P.y + 36 * u, 1]], '#fff', 2); ctx.globalAlpha = 1; }
-    const sb = cached(`sill${i}|${Math.round(w)}x${Math.round(h)}|${ds.toFixed(2)}`, w * ds, h * ds, k => { k.scale(ds, ds); withPen({ k: 1 }, () => sill(k, i, u, P)); }); ctx.drawImage(sb, 0, sh > 0.3 ? -Math.abs(Math.sin(t * 31)) * 4 * u * sh : 0, w, h); // 窗台上的東西會跳
+    const sb = cached(`sill${i}|${Math.round(w)}x${Math.round(h)}|${ds.toFixed(2)}`, w * ds, h * ds, k => { k.scale(ds, ds); withPen({ k: 1 }, () => sill(k, i, u, P)); }); if (e < 0.7) { ctx.globalAlpha = 1 - clamp((e - 0.25) / 0.45); ctx.drawImage(sb, 0, (sh > 0.3 ? -Math.abs(Math.sin(t * 31)) * 4 * u * sh : 0) + e * 30 * u, w, h); ctx.globalAlpha = 1; } // 偷看時收起來，不擋住房間裡的東西
+    // 窗台上的東西會跳
     // 震動線
     if (sh > 0.3) for (const s of [-1, 1]) for (const q of [0.28, 0.5, 0.72]) { const X = s < 0 ? P.x - 9 * u : P.x + P.w + 9 * u, Y = P.y + P.h * q; line(ctx, [[X + s * 2 * u, Y], [X + s * (3 + 6 * sh) * u, Y + (q - 0.5) * 14 * u]], 3.6 * u * sh + 1); }
     if (o.label !== false) { ctx.font = `900 ${15 * u}px ${FONT}`; const tw = ctx.measureText(c.name).width + 14 * u, X = P.x + 2 * u, Y = P.y - 11 * u; shape(ctx, [[X, Y, 1], [X + tw, Y - 1 * u, 1], [X + tw + 1 * u, Y + 21 * u, 1], [X, Y + 22 * u, 1]], { fill: c.sign, w: 3.4 * u, n: 2 }); ctx.fillStyle = '#fffef8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(c.name, X + tw / 2, Y + 11.4 * u); }
@@ -105,7 +106,7 @@ export function drawWindow(ctx, x, y, w, h, o = {}) {
     // 狀聲詞：越吵越大
     const lv = noise > 0.62 ? 2 : noise > 0.28 ? 1 : 0, word = o.word ?? (noise > 0.06 ? WORDS[lv][Math.floor(t * 0.7) % 2] : '');
     if (word && e < 0.4) {
-      const f = Math.min((19 + noise * 27) * u, (P.w * 0.8) / Math.max(2, [...word].length)), tw = f * [...word].length * 0.94, b = (t * (1.4 + noise)) % 1, z = 1 + Math.max(0, 0.25 - b) * noise * 1.4;
+      const f = Math.min((19 + noise * 27) * u * (P.h > P.w * 1.2 ? 1.35 : 1), (P.w * 0.8) / Math.max(2, [...word].length)), tw = f * [...word].length * 0.94, b = (t * (1.4 + noise)) % 1, z = 1 + Math.max(0, 0.25 - b) * noise * 1.4;
       ctx.save(); ctx.translate(clamp(dogX > mid ? mid - P.w * 0.2 : mid + P.w * 0.2, P.x + tw / 2, P.x + P.w - tw / 2), P.y + P.h * (P.h > P.w ? 0.34 : 0.27)); ctx.rotate(-0.09 + Math.sin(t * 41) * 0.03 * noise); ctx.scale(z, z); ctx.font = `900 ${f}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
       ctx.strokeStyle = INK; ctx.lineWidth = f * 0.27; ctx.strokeText(word, 0, f * 0.05); ctx.fillStyle = lv === 2 ? '#ffcf24' : lv ? '#ffffff' : '#f3e6cf'; ctx.fillText(word, 0, 0); if (lv === 2) { ctx.strokeStyle = '#e23b3b'; ctx.lineWidth = f * 0.03; ctx.strokeText(word, 0, 0); } ctx.restore();
     }

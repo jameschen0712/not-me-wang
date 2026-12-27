@@ -17,9 +17,11 @@ function layout(w, h) {
 }
 export function floorPos(roomIndex, x, y, w, h) {
   const { k, fy, mx, sy } = layout(w, h), d = clamp(y / 30, -0.1, 1.1);
+  // 扁房間（手機直式一次看三間）橫向有空位，狗和物品放大到最多 1.28 倍；接近方形的房間不變
+  const fat = clamp((w / 400) / (h / 340), 1, 1.28);
   const py = fy + h * 0.05 + d * h * 0.36;
   const inset = Math.max(0, mx * (1 - (py - fy) / (sy - fy))) + 14 * k; // 牆腳斜線以內
-  return { px: lerp(inset, w - inset, x / 100), py, scale: k * (0.72 + 0.24 * d) };
+  return { px: lerp(inset, w - inset, x / 100), py, scale: k * fat * (0.72 + 0.24 * d) };
 }
 
 export function drawRoom(ctx, roomIndex, w, h, o = {}) {

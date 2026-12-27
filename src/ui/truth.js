@@ -108,9 +108,9 @@ export class Truth extends Shell {
   // 真的是貓、主人也說是貓：兩拍帶過
   quick(ctx, w, H, v, it, i, n, e, t, big) {
     const o = objById[it.objId], tall = H > w, s = tall ? Math.min(w * 0.8, H * 0.46) : Math.min(H * 0.8, w * 0.4); this.say(e < 0.7 ? `第 ${i + 1} 件：${o.name}` : '主人說對了，真的是貓', e < 0.7 ? '' : 'good'); this.once('q' + i, () => sfx('grab'))
-    const ox = tall ? w / 2 : w * 0.27, oy = tall ? H * 0.215 : H * 0.47; objectIn(ctx, it.objId, it.level, ox, oy, (tall ? w * 0.6 : w * 0.34) * back(e * 5), { t, fit: tall ? H * 0.25 : H * 0.5 }); label(ctx, o.name, ox, oy + (tall ? H * 0.148 : H * 0.34), Math.min(28, big * 0.6))
+    const ox = tall ? w / 2 : w * 0.27, oy = tall ? H * 0.18 : H * 0.47; objectIn(ctx, it.objId, it.level, ox, oy, (tall ? w * 0.6 : w * 0.34) * back(e * 5), { t, fit: tall ? H * 0.235 : H * 0.5 }); label(ctx, o.name, ox, oy + (tall ? H * 0.137 : H * 0.34), Math.min(28, big * 0.6))
     this.face(ctx, v, 'cat', tall ? w / 2 : w * 0.7, tall ? H * 0.68 : H * 0.54, s * (0.9 + 0.1 * back(e * 4)), { t })
-    if (e > 0.7) { this.once('s' + i, () => { sfx('stamp'); sfx('meow'); this.app.shake(8) }); stamp(ctx, '真的是貓', tall ? w * 0.5 : w * 0.7, tall ? H * 0.45 : H * 0.17, Math.min(big * 1.05, 64), '#2f7d63', easeOut((e - 0.7) * 6), -0.08) }
+    if (e > 0.7) { this.once('s' + i, () => { sfx('stamp'); sfx('meow'); this.app.shake(8) }); stamp(ctx, '真的是貓', tall ? w * 0.5 : w * 0.7, tall ? H * 0.455 : H * 0.17, Math.min(big * 1.05, 64), '#2f7d63', easeOut((e - 0.7) * 6), -0.08) }
   }
   bubble(ctx, s, x, y, f, px, k, w) {
     ctx.save(); ctx.font = `900 ${f}px "PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",sans-serif`; let bw = ctx.measureText(s).width + f * 1.2; if (bw > w * 0.94) { f *= w * 0.94 / bw; bw = w * 0.94; ctx.font = ctx.font.replace(/[\d.]+px/, f + 'px') } const bh = f * 1.8, X = clamp(x, bw / 2 + 8, w - bw / 2 - 8)

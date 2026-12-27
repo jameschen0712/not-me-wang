@@ -41,7 +41,7 @@ export class Score extends Shell {
     if (r.id === v.ownerId) { const n = T ? T.seized ?? T.ownerGain : r.gain; return [n ? ['kept', `沒收到 ${n}`] : ['none', '一塊都沒收到']] }
     if (!q) return []
     const tr = (q.tricked || 0) * LIE, bel = (q.believed || 0) - tr   // 引擎：tricked 是騙成功幾次；believed 是兩種加起來的塊數
-    const L = []; if (q.kept) L.push(['kept', `留住 ${q.kept}`, `留 ${q.kept}`]); if (q.lost) L.push(['lost', `被沒收 ${q.lost}`, `沒收 ${q.lost}`]); if (tr) L.push(['trick', `騙到主人 +${tr}`, `騙到 +${tr}`]); if (bel) L.push(['plus', `主人信了 +${bel}`, `信了 +${bel}`]); if (q.framed) L.push(['sad', `被冤枉 +${q.framed}`, `冤枉 +${q.framed}`])
+    const L = []; if (q.kept) L.push(['kept', `留住 ${q.kept}`, `留 ${q.kept}`]); if (q.lost) L.push(['lost', `被沒收 ${q.lost}`, `沒收 ${q.lost}`]); if (tr) L.push(['trick', `騙到主人 +${tr}`, `騙到 +${tr}`]); if (bel) L.push(['plus', `主人信了 +${bel}`, `信了 +${bel}`])
     return L.length ? L : [['none', '什麼都沒咬']]
   }
   frame(t) {
