@@ -72,3 +72,37 @@ export function drawDoor(ctx, cx, cy, size, o = {}) {
   ctx.restore();
 }
 void curve; void inkOpen; void layer; void rng;
+
+// 門外的樓梯間：主人站的地方。牆、日光燈、鞋櫃、雨傘桶、信箱、腳踏墊，配一扇 drawDoor。直式只露一點，寬螢幕兩側才不會空
+export function drawDoorScene(ctx, w, h, o = {}) {
+  const t = o.t || 0, fy = h * 0.9, dh = Math.min(h * 0.8, w * 1.36), u = dh / 420, cx = w / 2, dw = dh * 0.31, ds = deviceScale(ctx);
+  const bg = cached(`hall|${Math.round(w)}x${Math.round(h)}|${ds.toFixed(2)}`, w * ds, h * ds, g => {
+    g.scale(ds, ds); withPen({ k: 1, ink: '#5b463c' }, () => {
+      g.fillStyle = '#efe3c6'; g.fillRect(0, 0, w, h); const wy = fy - 150 * u; g.fillStyle = '#7fae9c'; g.fillRect(0, wy, w, fy - wy); g.fillStyle = '#5d8c7b'; g.fillRect(0, wy - 5 * u, w, 6 * u);
+      const sz = 38 * u; for (let y = 0; y * sz < fy - wy; y++) for (let x = Math.floor(-cx / sz) - 1; x * sz < w - cx; x++) { g.fillStyle = (x + y) % 3 ? 'rgba(255,255,255,.05)' : 'rgba(255,255,255,.13)'; g.fillRect(cx + x * sz + 1, wy + y * sz + 1, sz - 2, Math.min(sz - 2, fy - wy - y * sz)); }
+      g.fillStyle = '#b9a488'; g.fillRect(0, fy, w, h - fy); line(g, [[0, fy], [w, fy]], 4 * u, undefined, 1, 1); for (let i = -9; i < 10; i++) line(g, [[cx + i * 62 * u, fy + 2], [cx + i * 92 * u, h]], 2 * u, '#9a8567', 1, 1);
+      const L = cx - dw - 24 * u, Rr = cx + dw + 24 * u; // 門框兩側
+      // 左：鞋櫃，上面一盆小仙人掌與鑰匙盤
+      const box = (x, y, bw, bh, c, k = 4) => shape(g, [[x, y, 1], [x + bw, y - 1, 1], [x + bw + 1, y + bh, 1], [x - 1, y + bh, 1]], { fill: c, w: k * u, n: 3, in: q => { q.fillStyle = 'rgba(60,30,20,.14)'; q.fillRect(x + bw * 0.8, y - 4, bw * 0.3, bh + 8); } });
+      const sx = L - 170 * u; box(sx, fy - 118 * u, 150 * u, 116 * u, '#c98f5f'); for (const y of [-78, -40]) line(g, [[sx + 4 * u, fy + y * u], [sx + 146 * u, fy + y * u]], 4 * u, undefined, 1, 1);
+      const shoe = (x, y, c, f = 1) => shape(g, [[x - 15 * u * f, y, 1], [x - 15 * u * f, y - 15 * u], [x - 4 * u * f, y - 14 * u], [x + 5 * u * f, y - 8 * u], [x + 16 * u * f, y - 6 * u], [x + 17 * u * f, y, 1]], { fill: c, w: 3 * u });
+      [['#4f7fb8', 34, -81], ['#4f7fb8', 66, -81], ['#d9573f', 112, -81], ['#6d5a4c', 34, -43], ['#6d5a4c', 68, -43], ['#e6c25a', 110, -43], ['#8d7aa0', 40, -5], ['#8d7aa0', 76, -5], ['#c9b48e', 118, -5]].forEach(([c, x, y]) => shoe(sx + x * u, fy + y * u, c));
+      shape(g, [[sx + 24 * u, fy - 146 * u, 1], [sx + 56 * u, fy - 146 * u, 1], [sx + 51 * u, fy - 119 * u, 1], [sx + 29 * u, fy - 119 * u, 1]], { fill: '#e08a4e', w: 3.4 * u, n: 3 }); shape(g, oval(sx + 40 * u, fy - 164 * u, 14 * u, 20 * u, 3, 0.05), { fill: '#7fae5f', w: 3.4 * u }); for (const [x, y] of [[36, -172], [45, -160], [37, -152]]) line(g, [[sx + (x - 3) * u, fy + y * u], [sx + (x + 3) * u, fy + (y - 3) * u]], 2 * u, '#fff8ea', 1, 1);
+      // 樓下鄰居貼的公告
+      g.save(); g.translate(sx + 84 * u, fy - 246 * u); g.rotate(-0.05); shape(g, [[-44 * u, -56 * u, 1], [44 * u, -56 * u, 1], [45 * u, 56 * u, 1], [-44 * u, 57 * u, 1]], { fill: '#fffaf0', w: 3 * u, n: 3 }); g.fillStyle = '#b4392f'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `900 ${17 * u}px ${FONT}`; g.fillText('請小聲一點', 0, -38 * u); for (const q of [-1, 1]) shape(g, oval(q * 17 * u, 2 * u, 6 * u, 13 * u, q + 3, 0.05, 10, q * -0.25), { fill: '#8a6a5c', w: 2.4 * u }); shape(g, oval(0, 2 * u, 16 * u, 16 * u, 3, 0.05), { fill: '#e8b98a', w: 2.6 * u }); for (const q of [-1, 1]) dot(g, q * 6 * u, -2 * u, 2 * u, '#5b463c'); dot(g, 0, 8 * u, 5 * u, '#8f2521', 4 * u); line(g, [[-24 * u, -18 * u], [24 * u, 22 * u]], 5 * u, '#e23b3b', 1, 1); g.fillStyle = '#5b463c'; g.font = `800 ${11.5 * u}px ${FONT}`; g.fillText('樓下鄰居 敬上', 0, 40 * u); g.restore();
+      // 右：信箱、電鈴、雨傘桶
+      for (let i = 0; i < 4; i++) { const x = Rr + (34 + (i % 2) * 62) * u, y = fy - (322 - (i >> 1) * 52) * u; box(x, y, 56 * u, 46 * u, i === 1 ? '#c94a3e' : '#cfd6da', 3); line(g, [[x + 12 * u, y + 14 * u], [x + 44 * u, y + 14 * u]], 5 * u, undefined, 1, 1); if (i === 1) shape(g, [[x + 14 * u, y - 7 * u, 1], [x + 46 * u, y - 10 * u, 1], [x + 44 * u, y + 14 * u, 1], [x + 14 * u, y + 14 * u, 1]], { fill: '#fffaf0', w: 2.4 * u, n: 2 }); }
+      const ux = Rr + 74 * u; for (const [dx, a, c] of [[-10, -0.16, '#e6c25a'], [8, 0.05, '#4f7fb8'], [20, 0.2, '#d9573f']]) { g.save(); g.translate(ux + dx * u, fy - 40 * u); g.rotate(a); shape(g, [[-9 * u, 0, 1], [-7 * u, -62 * u], [0, -84 * u, 1], [7 * u, -62 * u], [9 * u, 0, 1]], { fill: c, w: 3.4 * u }); line(g, [[0, -84 * u], [0, -104 * u], [9 * u, -112 * u], [15 * u, -102 * u]], 5 * u, undefined, 1, 0.8); g.restore(); }
+      shape(g, [[ux - 34 * u, fy - 66 * u, 1], [ux + 36 * u, fy - 66 * u, 1], [ux + 28 * u, fy - 2 * u, 1], [ux - 26 * u, fy - 2 * u, 1]], { fill: '#8fa9b8', w: 4 * u, n: 3 });
+      if (w > 1000 * u) for (const s of [-1, 1]) { const x = cx + s * Math.min(w * 0.43, 560 * u); line(g, [[x, 0], [x, fy]], 22 * u, '#c9b48e', 1, 1); line(g, [[x + 6 * u, 0], [x + 6 * u, fy]], 6 * u, '#ab9470', 1, 1); }
+      // 日光燈與光暈
+      g.fillStyle = 'rgba(255,252,220,.26)'; g.beginPath(); g.moveTo(cx - 90 * u, 0); g.lineTo(cx + 90 * u, 0); g.lineTo(cx + 260 * u, fy); g.lineTo(cx - 260 * u, fy); g.fill();
+      // 腳踏墊
+      shape(g, [[cx - 104 * u, fy + 8 * u, 1], [cx + 104 * u, fy + 8 * u, 1], [cx + 122 * u, Math.min(h - 3, fy + 40 * u), 1], [cx - 122 * u, Math.min(h - 3, fy + 40 * u), 1]], { fill: '#a98a5e', w: 4 * u, n: 3 });
+    });
+  });
+  ctx.drawImage(bg, 0, 0, w, h);
+  const flick = (t % 7) < 0.12 || ((t % 7) > 0.2 && (t % 7) < 0.26); if (flick) { ctx.fillStyle = 'rgba(40,30,40,.16)'; ctx.fillRect(0, 0, w, h); } // 老公寓的燈會閃
+  drawDoor(ctx, cx, fy + 5 * u - dh / 2, dh, { t, open: o.open, behind: o.behind });
+  return { door: { x: cx, y: fy - dh / 2, h: dh }, floor: fy };
+}

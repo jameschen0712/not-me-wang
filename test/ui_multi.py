@@ -47,12 +47,13 @@ with Rig() as R:
             for i, d in enumerate(dogs): d.locator('.slot:not(.me)').nth(i % 3).click(); 
             b = T(dogs[0], 'bark').bounding_box(); dogs[0].mouse.move(b['x'] + 30, b['y'] + b['height'] - 20); dogs[0].mouse.down(); host.wait_for_timeout(500); snap(f'{rnd}-react{q}'); dogs[0].mouse.up()
             until(own, "v.court.ask&&v.court.ask.stage==='reveal'"); host.wait_for_timeout(900); snap(f'{rnd}-reveal{q}'); host.evaluate('__test.speed(1)'); until(own, '!v.court.ask')
-        T(own, 'submit').click(); T(own, 'submit').click()
+        host.wait_for_timeout(300); T(own, 'submit').click(); T(own, 'submit').click()
         for p in P: until(p, "v.phase==='verdict'")
-        own.locator('.ev').nth(0).click(); own.locator('.slot').nth(0).click(); host.wait_for_timeout(500); snap(f'{rnd}-verdict'); T(own, 'submit').click()
+        own.locator('.ev').nth(0).click(); own.locator('.slot').nth(0).click(); host.wait_for_timeout(1000); snap(f'{rnd}-verdict'); T(own, 'submit').click()
         for p in P: until(p, "v.phase==='truth'")
         same = [view(p, 'JSON.stringify(v.truth.items.map(i=>[i.objId,i.culprit,i.hit,i.clip&&i.clip.frames.length]))') for p in P]; assert len(set(same)) == 1, same
         if full: host.wait_for_timeout(1500); snap(f'{rnd}-truth-a'); host.wait_for_timeout(1700); snap(f'{rnd}-truth-b'); host.wait_for_timeout(1500); snap(f'{rnd}-truth-c')
+        host.wait_for_timeout(900)
         for p in P: T(p, 'ready').click()
         for p in P: until(p, "v.phase==='score'", 20000)
         host.wait_for_timeout(1500); snap(f'{rnd}-score')

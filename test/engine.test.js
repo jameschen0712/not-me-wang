@@ -41,7 +41,7 @@ test('全真人都不動也會靠逾時走完整場', () => {
 
 test('咬：滿 1 級才算自己的，離開清零，別人不能碰，3 級封頂', () => {
   const g = mischief(); const d = put(g, 'p1', 'slipper');
-  g.input('p1', { t: 'bite', on: true }); g.tick(3); assert.equal(d.act, 'bite'); assert.ok(g.viewFor('p1').house.objects.find(o => o.id === 'slipper').prog > 0.7);
+  g.input('p1', { t: 'bite', on: true }); g.tick(3); assert.equal(d.act, 'bite'); assert.ok(g.viewFor('p1').house.objects.find(o => o.id === 'slipper').prog > 0.65);
   g.input('p1', { t: 'bite', on: false }); g.tick(0.1);
   assert.equal(g.viewFor('p1').house.objects.find(o => o.id === 'slipper').prog, 0);
   g.input('p1', { t: 'bite', on: true }); g.tick(3.9); assert.equal(g.objects.get('slipper').level, 0);
@@ -70,8 +70,8 @@ test('按住咬＋推方向：聽方向的；沒得咬：留在原地，1 秒最
 });
 
 test('咬的時候不會移動；第 2 級中途離開不會掉級', () => {
-  const g = mischief(); const d = put(g, 'p1', 'cake'); const x = d.x;
-  g.input('p1', { t: 'bite', on: true }); g.input('p1', { t: 'move', x: 1, y: 0 }); g.tick(6); assert.equal(d.x, x);
+  const g = mischief(); const d = put(g, 'p1', 'cake');
+  g.input('p1', { t: 'bite', on: true }); g.tick(0.5); const x = d.x; g.input('p1', { t: 'move', x: 1, y: 0 }); g.tick(6); assert.equal(d.x, x);
   g.input('p1', { t: 'bite', on: false }); g.tick(0.5); assert.ok(d.x > x); assert.equal(g.objects.get('cake').level, 1); assert.equal(g.objects.get('cake').owner, 'p1');
 });
 
@@ -88,6 +88,39 @@ test('碎屑：碰到全部轉給對方，不會立刻彈回；分開再碰才�
   assert.deepEqual(a.crumbs, []); assert.deepEqual(b.crumbs, ['white', 'brown']);
   b.x = a.x + 3; g.input('p2', { t: 'move', x: 0, y: 1 }); g.tick(4); assert.deepEqual(a.crumbs, []);
   b.x = a.x + 30; g.tick(0.1); g.input('p2', { t: 'move', x: -1, y: 0 }); b.y = a.y; g.tick(1); assert.equal(a.crumbs.length, 2);
+});
+
+test('開咬站位：影片、照片、直播裡正在咬的狗和貓，一定在那樣東西的前方兩側、臉朝東西', () => {
+  let shots = 0;
+  const check = (room, dogs, cat, defs) => {
+    for (const d of dogs) if (d.act === 'bite') {
+      const o = defs.filter(o => o.room === room).sort((a, b) => Math.abs(a.x - d.x) - Math.abs(b.x - d.x))[0]; shots++;
+      assert.ok(d.y > o.y + 0.5 && Math.abs(d.x - o.x) >= 5 && Math.abs(d.x - o.x) <= 18, `${o.id} 狗在 ${d.x},${d.y}`); assert.equal(d.dir, o.x > d.x ? 1 : -1);
+    }
+    if (cat?.act === 'swipe') { const o = defs.filter(o => o.room === room).sort((a, b) => Math.abs(a.x - cat.x) - Math.abs(b.x - cat.x))[0]; assert.ok(cat.y > o.y + 0.5 && Math.abs(cat.x - o.x) >= 5); }
+  };
+  for (let seed = 1; seed <= 25; seed++) {
+    const g = mk(3 + seed % 4, { bots: true, seed });
+    while (!g.done) {
+      g.tick(0.1);
+      if (g.phase === 'mischief') { const l = g.viewFor(g.ownerId).office.live; if (l) check(l.room, l.dogs, l.cat, g.defs); for (let r = 0; r < 3; r++) { const s = g._roomShot(r); check(r, s.dogs, s.cat, g.defs); } }
+      if (g.phase === 'verdict' && g.photo) check(g.photo.room, g.photo.dogs, g.photo.cat, g.defs);
+      if (g.phase === 'truth' && g.t < 0.2) for (const i of g.truth.items) for (const f of i.clip.frames) check(i.clip.room, f.dogs, f.cat, g.defs);
+    }
+  }
+  assert.ok(shots > 5000);
+  // 兩隻搶同一樣：分站兩邊
+  const g = mischief(5); for (const id of ['p1', 'p2', 'p3']) { const d = put(g, id, 'sofa'); d.x += 5; g.input(id, { t: 'bite', on: true }); } g.tick(0.4);
+  const xs = ['p1', 'p2', 'p3'].map(i => g.dogs.get(i).x); assert.equal(new Set(xs.map(Math.round)).size, 3); assert.ok(xs[0] > 30 && xs[1] < 30);
+});
+
+test('敲門：quick 挑東西與 full 鑰匙響時可敲，1 秒一次，大家都聽到、沒有別的影響', () => {
+  for (const [mode, ph] of [['quick', 'pick'], ['full', 'keys']]) {
+    const g = mk(4, { mode }); until(g, 'leave'); g.input('p0', { t: 'knock' }); until(g, ph); for (const p of g.players) g.drainEvents(p.id); const a = JSON.stringify(g.viewFor('p1'));
+    g.input('p1', { t: 'knock' }); g.input('p0', { t: 'knock' }); g.input('p0', { t: 'knock' }); assert.equal(JSON.stringify(g.viewFor('p1')), a);
+    for (const p of g.players) assert.deepEqual(g.drainEvents(p.id), [{ e: 'knock' }]); g.tick(1.1); g.input('p0', { t: 'knock' }); assert.equal(g.drainEvents('p2').filter(e => e.e === 'knock').length, 1);
+  }
+  const q = mk(4, { mode: 'quick' }), len = {}; for (const ph of ['leave', 'pick', 'keys']) { until(q, ph); len[ph] = q.total; } assert.deepEqual(len, { leave: 4, pick: 12, keys: 5 });
 });
 
 test('監視器：每局一次、預告 0.7 秒、直播 3 秒、只看得到那間房、不動的坐好', () => {
@@ -231,7 +264,7 @@ test('quick：先搶先贏、一次 1.6 秒、忙碌中不能點別的；蹭碎�
 });
 
 test('沒咬滿 1 級就鑰匙響：不算壞', () => {
-  const g = mk(4, { mode: 'quick' }); until(g, 'pick'); noCat(g); g.tick(13.3); g.input('p1', { t: 'pick', objId: 'cake' }); g.objects.get('sofa').owner = 'p2'; until(g, 'keys');
+  const g = mk(4, { mode: 'quick' }); until(g, 'pick'); noCat(g); g.tick(RULES.time.pick - 1.5); g.input('p1', { t: 'pick', objId: 'cake' }); g.objects.get('sofa').owner = 'p2'; until(g, 'keys');
   assert.equal(g.objects.get('sofa').owner, null);
 });
 
@@ -342,7 +375,7 @@ for (const mode of ['full', 'quick']) test(`${mode}：真相前主人的 view �
       if (v.court) for (const d of v.court.dogs) if (g.ask?.stage === 'react') assert.equal(d.point, null);
       const hidden = ['mischief', 'pick', 'keys', 'leave'].includes(g.phase);
       for (const e of g.drainEvents('p0')) {
-        assert.ok(['bark', 'noise', 'camWarn', 'camOn', 'shout', 'shoutHeard', 'phase', 'ask', 'reveal'].includes(e.e), e.e);
+        assert.ok(['bark', 'noise', 'camWarn', 'camOn', 'shout', 'shoutHeard', 'knock', 'phase', 'ask', 'reveal'].includes(e.e), e.e);
         if (e.e === 'bark' && hidden) assert.ok(!('room' in e)); if (e.e === 'noise') assert.deepEqual(Object.keys(e).sort(), ['e', 'room']);
       }
     }
@@ -378,7 +411,7 @@ test('view 可以完整 JSON 來回；不存在的人拿到 null', () => {
 // ───────────── 亂輸入轟炸 ─────────────
 
 test('隨機亂輸入轟炸 200 場不崩潰，狀態始終合法', () => {
-  const types = ['move', 'bite', 'pick', 'rub', 'bark', 'cam', 'ask', 'point', 'tail', 'assign', 'submit', 'pickDone', 'shout', 'ready', 'nope', '__proto__', undefined, 7];
+  const types = ['move', 'bite', 'pick', 'rub', 'bark', 'cam', 'ask', 'point', 'tail', 'assign', 'submit', 'pickDone', 'shout', 'knock', 'ready', 'nope', '__proto__', undefined, 7];
   for (let k = 0; k < 200; k++) {
     const r = makeRng(hashSeed('fuzz', k)), n = 3 + r.int(4), mode = k % 2 ? 'quick' : 'full';
     const g = new Game({ mode, seed: k, players: DOGS.slice(0, n).map((d, i) => ({ id: 'p' + i, name: d.name, dog: d.id, bot: r.chance(0.3), mic: r.chance(0.5) })), firstOwner: r.pick(['p1', 'zz', undefined]) });

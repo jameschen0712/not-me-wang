@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DOGS, OBJECTS } from '../src/data.js';
 import { SR, SVF, loudness, peak } from '../src/audio/dsp.js';
 import { synthBark, mood } from '../src/audio/bark.js';
-import { ALIAS, MATERIALS, SFX, createTail, sfxKey, sfxName, synthSfx, variants, wagOpts } from '../src/audio/sfx.js';
+import { ALIAS, MATERIALS, SFX, createChew, createTail, sfxKey, sfxName, synthSfx, variants, wagOpts } from '../src/audio/sfx.js';
 import { TUNE_NAMES, TUNE_ALIAS, renderTune, tune, tuneName } from '../src/audio/tunes.js';
 
 function healthy(b, name) {
@@ -130,4 +130,22 @@ test('尾巴：壓住沒聲音，失控才咻，幅度越大越高越大聲，�
   assert.ok(wagOpts(1).rate > wagOpts(0.3).rate * 1.4 && wagOpts(1).vol > wagOpts(0.3).vol);
   for (const d of DOGS) assert.ok(loudness(synthBark(d.id, { ...MOODS.bark })) > SFX.wag[1] + 20 * Math.log10(wagOpts(1).vol) + 8);
   const f = createTail(); assert.equal(f(NaN, 0), 0); assert.equal(f(1, 50), 0);
+});
+
+test('連續啃 14 秒不會像機關槍：有輕重、有停頓、版本不連續重複；三隻一起咬也不糊', () => {
+  const c = createChew(); let r = 0.1; const out = []; for (let t = 0; t < 14; t += 0.45) { r = r * 7.13 % 1; out.push(c('sofa', t, r)); }
+  const on = out.filter(Boolean), rest = out.length - on.length; assert.ok(rest >= out.length * 0.12 && rest <= out.length * 0.4, `停 ${rest}/${out.length}`);
+  assert.ok(Math.max(...on.map(o => o.vol)) > Math.min(...on.map(o => o.vol)) * 1.8); assert.ok(new Set(on.map(o => o.rate.toFixed(2))).size > 6);
+  for (const o of on) assert.ok(o.vol > 0.3 && o.vol < 1.4 && o.rate > 0.75 && o.rate < 1.25);
+  const m = createChew(), at = []; for (let t = 0; t < 10; t += 0.05) for (const [i, k] of ['a', 'b', 'c'].entries()) if (Math.abs((t + i * 0.1) / 0.45 % 1) < 0.1) if (m(k, t, r = r * 7.13 % 1)) at.push(t); for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 0.13);
+});
+
+test('敲門：三下、最後一下最重；吞口水夠短', () => {
+  const e = envelope(synthSfx('knock')), pk = [0, 20, 52].map(i => Math.max(...e.slice(i, i + 6))); assert.ok(pk[2] > pk[0] && pk[2] > pk[1] && Math.min(...pk) > pk[2] * 0.3, pk.join()); assert.ok(e[48] < pk[2] * 0.2, '停半拍');
+  assert.ok(synthSfx('gulp').length < SR * 0.8); for (const n of ['knock', 'gulp', 'shutter', 'postcard']) assert.ok(sfxName(n));
+});
+
+test('連著叫的簡短版：正常、比較短、還是聽得出是哪隻', () => {
+  const f = DOGS.map(d => { const a = synthBark(d.id, { ...MOODS.bark, seed: 1, short: true }); healthy(a, d.id); assert.ok(a.length <= synthBark(d.id, { ...MOODS.bark, seed: 1 }).length); return features(a); });
+  for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) assert.ok(dist(f[i], f[j]) > 2.5, `${DOGS[i].name}／${DOGS[j].name} ${dist(f[i], f[j])}`);
 });

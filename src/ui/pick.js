@@ -14,7 +14,7 @@ export class Pick extends Shell {
     this.cards = []; this.grid = h('div', { class: 'pk-grid' })
     this.treat = h('b', null, '0'); this.cv = canvas('rub-cv'); this.slots = h('div', { class: 'rub-slots' }); this.rub = h('div', { class: 'rub' }, this.cv, this.slots)
     this.stat = h('div', { class: 'pk-stat' }, h('span', null, '到手的點心'), this.treat, this.done = btn('咬夠了', () => { s.send({ t: 'pickDone' }); this.said = true }, { cls: 'yellow small', t: 'pickdone' }))
-    this.stage.append(this.grid, this.rub, this.stat)
+    this.alarm = h('div', { class: 'alarm knock', role: 'alert' }, '咚咚！'); this.stage.append(this.grid, this.rub, this.stat, this.alarm); this.knock = -9
   }
   build(p) {
     const sig = p.objects.map(o => o.id).join(); if (sig === this.sig) return; this.sig = sig
@@ -29,7 +29,8 @@ export class Pick extends Shell {
   }
   event(e, app) {
     const v = this.s.view
-    if (e.e === 'level') { this.fx[e.objId] = app.t; if (e.id === v.me.id) { sfx('level', { level: e.level }); app.shake(4) } }
+    if (e.e === 'knock') { this.knock = app.t; sfx('knock'); app.shake(20); app.buzz(120) }
+    else if (e.e === 'level') { this.fx[e.objId] = app.t; if (e.id === v.me.id) { sfx('level', { level: e.level }); app.shake(4) } }
     else if (e.e === 'catBreak') { this.fx[e.objId] = app.t; sfx('catBreak') } else if (e.e === 'taken') { sfx('deny'); this.flash = { m: '慢了一步，被搶走了', at: app.t } }
     else if (e.e === 'rub') { sfx('rub'); this.rubbed = { ...e, at: app.t } }
   }
@@ -38,9 +39,10 @@ export class Pick extends Shell {
     cls(this.grid, 'off', keys); cls(this.rub, 'on', keys); this.time(this.s.left(), { hurry: 5 })
     const pts = p.objects.reduce((a, o) => a + (o.owner === me && o.level ? RULES.points[o.level - 1] : 0), 0); text(this.treat, String(pts))
     if (keys) return this.rubFrame(t, v, p, mine, P)
+    const kn = t - this.knock < 1; cls(this.alarm, 'on', kn)
     this.build(p); const said = this.said || (p.done && p.done.includes(me)); text(this.done.querySelector('.lb'), said ? '等其他狗' : '咬夠了'); this.done.disabled = said || !!p.busy; cls(this.done, 'hide', !pts)
     const fl = this.flash && t - this.flash.at < 1.4
-    this.say(fl ? this.flash.m : p.busy ? `正在咬${objById[p.busy.objId].name}……` : said ? '等其他狗咬完，想再咬也可以' : pts ? (p.canMore === false && p.waiting && p.waiting.length ? `等${p.waiting.map(id => id === me ? '你' : dogById[P(id).dog].name).join('、')}先咬，同一樣可以再咬` : '可以再咬，也可以停手裝乖') : '點一樣東西就咬下去，先搶先贏', fl ? 'bad' : '')
+    this.say(kn ? '主人在敲門！' : fl ? this.flash.m : p.busy ? `正在咬${objById[p.busy.objId].name}……` : said ? '等其他狗咬完，想再咬也可以' : pts ? (p.canMore === false && p.waiting && p.waiting.length ? `等${p.waiting.map(id => id === me ? '你' : dogById[P(id).dog].name).join('、')}先咬，同一樣可以再咬` : '可以再咬，也可以停手裝乖') : '點一樣東西就咬下去，先搶先贏', kn || fl ? 'bad' : '')
     for (const c of this.cards) { const o = p.objects.find(x => x.id === c.o.id), g = begin(c.cv), own = o.owner && o.level ? o.owner : null, busy = p.busy && p.busy.objId === o.id
       const other = o.owner && o.owner !== me; cls(c.b, 'other', other); cls(c.b, 'mine', o.owner === me); cls(c.b, 'busy', busy); cls(c.b, 'hold', (p.busy && !busy) || (!o.owner && pts && p.canMore === false))
       text(c.sub, other ? (o.owner === 'cat' ? '處長弄壞的' : `${dogById[P(o.owner).dog].name}咬的`) : o.level >= 3 ? '咬到最爛了' : `再咬值 ${RULES.points[o.level]} 塊`)

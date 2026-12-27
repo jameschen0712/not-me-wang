@@ -1,7 +1,7 @@
 // 開房／加入／重連。房主的瀏覽器就是伺服器；PeerJS 只負責牽線，遊戲資料走兩端直連的 DataChannel。
 import { Peer } from 'peerjs';
 import { RULES } from '../data.js';
-import { NetError, Seats, cleanName, decoder, encode, errorCode, hostPeerId, makeCode, makeToken, normalizeCode, peerServerFrom, PREFIX } from './protocol.js';
+import { NetError, Seats, cleanName, decoder, encode, errorCode, hostPeerId, makeCode, makeToken, normalizeCode, packer, peerServerFrom, unpacker, PREFIX } from './protocol.js';
 
 export { NetError, normalizeCode } from './protocol.js';
 
@@ -41,11 +41,13 @@ function link(conn, onMsg, onClose, maxChars) {
   conn.on('data', d => { const o = feed(d); if (o && !closed) onMsg(o); });
   conn.on('close', end);
   conn.on('error', () => {}); // 後面一定會接 close 或逾時
+  const pk = packer();
   return {
+    slim: false, // 對方看得懂「只送差異」才打開（舊版網頁還在快取裡的人看不懂）
     send(obj, lossy) {
       if (closed || !conn.open) return false;
       if (lossy && (conn.dataChannel?.bufferedAmount || 0) + (conn.bufferSize || 0) > LAGGY) return false;
-      try { for (const f of encode(obj)) conn.send(f); return true; } catch { return false; }
+      try { for (const f of encode(this.slim && obj.k === 'm' ? pk.pack(obj.d) : obj)) conn.send(f); return true; } catch { pk.reset(); return false; }
     },
     close() { closed = true; try { conn.close(); } catch { /* 已經關了 */ } },
   };
@@ -111,7 +113,7 @@ export async function hostRoom({ onJoin, onLeave, onMsg, onState, max = RULES.ma
       if (got.evicted) call(onLeave, got.evicted.pid, { left: true });
       seat = got.seat;
       const old = seat.link, samePage = seat.page === msg.page;
-      seat.link = l; seat.page = msg.page; seat.seen = Date.now();
+      l.slim = msg.z === 1; seat.link = l; seat.page = msg.page; seat.seen = Date.now();
       if (old) { if (!samePage) old.send({ k: 'no', code: 'replaced' }); setTimeout(() => old.close(), 500); }
       l.send({ k: 'hi', pid: seat.pid, token });
       const wasOn = seat.on; seat.on = true;
@@ -231,7 +233,7 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
   if (!code) throw new NetError('notfound', 'format');
   if (globalThis.navigator?.onLine === false) throw new NetError('network', 'offline');
   const key = 'nmw:token:' + code, page = makeToken();
-  const hello = { name: cleanName(name), token: token || store.get(key) || makeToken(), page };
+  const hello = { name: cleanName(name), token: token || store.get(key) || makeToken(), page, z: 1 };
 
   let cur;
   try { cur = await connectOnce(code, hello, OPEN_TIMEOUT); }
@@ -261,13 +263,14 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
   function adopt(r) {
     const old = cur; cur = r; seen = Date.now();
     if (old !== r) { old.link.close(); old.peer.destroy(); }
+    const open = unpacker();
     const handle = msg => {
       if (cur !== r || state === 'lost') return;
       seen = Date.now();
       if (msg.k === 'bye') return finish('closed');
       if (msg.k === 'no') return finish(msg.code);
       set('open'); // 只是卡一下，通道自己又通了
-      if (msg.k === 'm') call(onMsg, msg.d);
+      if (msg.k === 'm' || msg.k === 'z') { const d = open(msg); if (d && typeof d === 'object') call(onMsg, d); }
     };
     const gone = info => { if (cur === r) { r.dead = info; retry(); } };
     r.onMsg = handle; r.onClose = gone;

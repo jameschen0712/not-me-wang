@@ -4,7 +4,7 @@
 import json, os, signal, subprocess, sys, tempfile, time
 from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WEB, PEER = 8191, 9291
+WEB, PEER = 8821, 9821
 SECS = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 BASE = f'http://localhost:{WEB}/__net.html'
 JS = subprocess.run(['node_modules/.bin/esbuild', '--bundle', '--format=iife', '--global-name=net', 'src/net/net.js'], cwd=ROOT, capture_output=True, text=True, check=True).stdout

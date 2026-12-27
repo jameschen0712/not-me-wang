@@ -5,6 +5,7 @@ import { hashSeed, makeRng } from './rng.js';
 import { newCat, stepCat } from './cat.js';
 import { newStats, pickAwards } from './awards.js';
 import { createBrain, think } from './bots.js';
+import { Tail } from './tailsim.js';
 
 export const STEP = 1 / 30;
 export const PICK_TIME = 1.6;        // quick：咬一級要幾秒
@@ -100,13 +101,13 @@ export class Game {
     this.looks = this.mode === 'full' ? RULES.looks : 0;
     this.shoutsLeft = this.mode === 'full' ? RULES.shouts : 0; this.shout = null; this.shouts = []; this.shoutAt = -99;
     this.frames = []; this.log = []; this.asksLeft = RULES.asksFor(this.mode, this.players.length); this.ask = null; this.assign = {};
-    this.truth = null; this.noiseAt = [-9, -9, -9]; this.pairs = new Map();
+    this.knockAt = -9; this.truth = null; this.noiseAt = [-9, -9, -9]; this.pairs = new Map();
     const rooms = this.rng.shuffle([0, 1, 2]);
     this.dogs = new Map(this.dogsP().map((p, i) => [p.id, {
       id: p.id, room: rooms[i % 3], x: this.rng.range(42, 58) + (i >= 3 ? 9 : 0), y: this.rng.range(12, 26),
       dir: this.rng.chance(0.5) ? 1 : -1, act: 'idle', mx: 0, my: 0, want: false, biting: null, moving: false, chewT: 0,
       crumbs: [], cool: 0, barkAt: -99, loud: 0, pitch: 0.5, busy: null, done: false, keep: null, auto: false, walked: false, noAt: -9, idle: 0,
-      point: null, tail: 0, tailT: 0, tailSum: 0, tailN: 0, tailPh: this.rng.range(0, 6),
+      point: null, tail: 0, tailT: 0, tailSum: 0, tailN: 0, wag: null, slide: null,
     }]));
     this.cat = newCat(this.rng, this.players.length, this.mode === 'quick' ? RULES.time.pick : RULES.time.mischief, this.mode);
     this._enter('leave');
@@ -130,7 +131,7 @@ export class Game {
 
   _enter(phase) {
     this.phase = phase; this.t = 0;
-    this.len = RULES.time[phase] ?? 0;
+    this.len = RULES.timeOf(this.mode, phase);
     for (const p of this.players) p.ready = false;
     for (const d of this.dogs.values()) { d.mx = d.my = 0; d.want = false; d.biting = null; d.moving = false; d.act = 'idle'; d.busy = null; }
     this._emitAll({ e: 'phase', phase });
@@ -264,12 +265,16 @@ export class Game {
         this.feed.push(rec); this.shouts.push(rec);
         return this._emitAll({ e: 'shout' });
       }
+      case 'knock':                                            // 純氣氛：敲門嚇狗，沒有規則效果
+        if (!owner || !(ph === 'pick' || (ph === 'keys' && this.mode === 'full')) || this.now - this.knockAt < RULES.knockGap) return;
+        this.knockAt = this.now;
+        return this._emitAll({ e: 'knock' });
       case 'ask': {
         if (!owner || ph !== 'interrogate' || this.ask || this.asksLeft < 1 || this.left <= 0) return;
         const o = this.objects.get(m.objId);
         if (!o || !o.level) return;
         this.asksLeft--; this.ask = { objId: o.id, stage: 'react', left: RULES.askReact };
-        for (const d of this.dogs.values()) { d.point = null; d.tail = 0; d.tailT = 0; d.tailSum = 0; d.tailN = 0; }
+        for (const d of this.dogs.values()) { d.point = null; d.tail = 0; d.tailT = 0; d.tailSum = 0; d.tailN = 0; d.wag = new Tail(this.rng.next()); }
         return this._emitAll({ e: 'ask', objId: o.id });
       }
       case 'point': {
@@ -314,7 +319,8 @@ export class Game {
         d.x = clamp(d.x, d.room === 0 ? 4 : 0, d.room === 2 ? 96 : 100);
       }
       const watched = this.cam && this.cam.room === d.room;
-      d.act = d.biting ? 'bite' : d.moving ? 'walk' : watched ? 'sit' : 'idle';
+      // 還在滑過去的 0.25 秒算走路：畫面上「正在咬」的狗一定已經站在東西前面
+      d.act = d.biting ? (d.slide && d.slide.t < 1 ? 'walk' : 'bite') : d.moving ? 'walk' : watched ? 'sit' : 'idle';
       if (d.act === 'idle' && canBite) d.idle += STEP;
     }
     this._touch();
@@ -328,6 +334,22 @@ export class Game {
       if ((o.owner === null || o.owner === d.id) && o.level < 3 && k < bd) { bd = k; best = def; }
     }
     return best;
+  }
+
+  // 開咬的位置：東西旁邊、稍微靠前，畫面上才不會躲在東西後面。從哪邊來就站哪邊；靠牆或已經有狗就換邊
+  _biteSpot(d, def) {
+    const side = d.x >= def.x ? 1 : -1, y = Math.min(28, def.y + RULES.biteFront);
+    const spots = [side, -side, side * 1.7, -side * 1.7].map(k => ({ x: def.x + k * RULES.biteSide, y: Math.min(28, y + (Math.abs(k) > 1 ? 2 : 0)) })).filter(s => s.x >= 5 && s.x <= 95);
+    const taken = s => { for (const e of this.dogs.values()) if (e !== d && e.biting === def.id && e.slide && Math.abs(e.slide.x - s.x) < 4) return true; return false; };
+    return spots.find(s => !taken(s)) ?? spots[0];
+  }
+
+  _slide(d, def) {
+    const s = d.slide; if (!s || s.t >= 1) return;
+    s.t = Math.min(1, s.t + STEP / RULES.biteSlide);
+    const k = s.t * s.t * (3 - 2 * s.t);
+    d.x = s.fx + (s.x - s.fx) * k; d.y = s.fy + (s.y - s.fy) * k;
+    if (s.t >= 1) d.dir = def.x > d.x ? 1 : -1; else if (Math.abs(s.x - s.fx) > 1) d.dir = s.x > s.fx ? 1 : -1;
   }
 
   _bite(d) {
@@ -346,10 +368,12 @@ export class Game {
       if (this.shout?.state === 'freeze') return;           // 定格時不能開始新的咬；手按著的話，結束後才咬
       d.auto = false;
       if (d.keep && d.keep.objId !== best.id) this._dropKeep(d);
-      d.biting = best.id; d.chewT = 0; d.keep = null;
-      if (Math.abs(best.x - d.x) > 0.5) d.dir = best.x > d.x ? 1 : -1;
+      d.biting = best.id; d.chewT = 0; d.keep = null; d.slide = { ...this._biteSpot(d, best), fx: d.x, fy: d.y, t: 0 };
+      if (Math.abs(d.slide.x - d.x) < 1 && Math.abs(d.slide.y - d.y) < 1) d.slide.t = 1 - 1e-9;   // 已經站好了就直接咬
     }
     const o = this.objects.get(d.biting), def = objById[o.id];
+    this._slide(d, def);
+    if (d.slide.t < 1) return;                              // 站定了才開始算進度
     if ((d.chewT -= STEP) <= 0) { d.chewT = 0.45; this._emitRoom(def.room, { e: 'chew', objId: o.id }); }
     if (this.rng.chance(def.noise[o.level] * STEP)) this._noise(def.room);
     const pr = (o.prog.get(d.id) ?? 0) + STEP / def.lv[o.level];
@@ -558,10 +582,8 @@ export class Game {
       for (const d of this.dogs.values()) {
         const force = this._tailForce(d.id);
         // 太久沒回報（斷線、分頁睡著）：尾巴自己晃，免得「不回報」變成裝無辜的捷徑
-        if (force && this.now - d.tailT > 0.7) {
-          d.tailPh += STEP * 9; const s = d.tailPh % 4;     // 三角波，-1..1
-          d.tail = clamp((s < 2 ? s - 1 : 3 - s) * 0.55 * force, -1, 1);
-        }
+        const wag = d.wag.step(STEP, force, null);
+        if (force && this.now - d.tailT > 0.7) d.tail = wag;
         if (RULES.askReact - a.left > 0.5) { d.tailSum += Math.abs(d.tail); d.tailN++; }
       }
       if (a.left > 1e-9) return;

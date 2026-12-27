@@ -1,16 +1,16 @@
 // 播放層：把合成好的波形放出來、排配樂，以及處理手機切出去再回來的各種狀況。
 import { SR, clamp } from './dsp.js';
 import { synthBark } from './bark.js';
-import { LEAD, createTail, sfxKey, sfxName, synthSfx, variants, wagOpts } from './sfx.js';
+import { LEAD, createChew, createTail, sfxKey, sfxName, synthSfx, tonalChew, variants, wagOpts } from './sfx.js';
 import { noteKey, synthNote, tune, tuneName } from './tunes.js';
 
 const MAX_VOICES = 16, AHEAD = 0.25, MUSIC_GAIN = 0.36, DUCK = 0.4; // DUCK：狗叫、主人說話時配樂縮到四成
 const HEAVY = ['reveal', 'ownerSigh', 'ownerAsk', 'ownerVerdict', 'shout', 'shoutHeard', 'shoutSafe', 'wronged', 'caught', 'win', 'keys', 'door'];
 
-class Sound {
+export class Sound {
   constructor() {
     this.ctx = null; this.vol = { sfx: 1, music: 1 }; this.voices = new Set(); this.pcm = new Map();
-    this.song = null; this.rate = 1; this.wantRebuild = false; this.warned = new Set(); this.quietAt = 0; this.unlocked = false;
+    this.song = null; this.rate = 1; this.wantRebuild = false; this.warned = new Set(); this.quietAt = 0; this.unlocked = false; this.lastV = {}; this.lastBark = {};
   }
 
   // ---- 音訊環境 ----
@@ -35,7 +35,13 @@ class Sound {
     const old = this.ctx; this.wantRebuild = false; this.voices.clear();
     try { old && old.state !== 'closed' && old.close()?.catch?.(() => {}); } catch { /* 已經壞了 */ }
     let c; try { c = new AC({ latencyHint: 'interactive' }); } catch { return; }
-    this.ctx = c; this.bufs = new Map(); // AudioBuffer 跟著 context 重建；波形（pcm）留著不用重算
+    this._wire(c);
+    c.onstatechange = () => { if (this.ctx === c && c.state !== 'running') this._resume(false); };
+    if (this.song) this._startSong(this.song.t);
+  }
+  /** 接線：匯流排、壓縮、軟限幅。離線試聽（tools/match-audio）也用同一套，聽到的才會跟遊戲一樣 */
+  _wire(c) {
+    this.ctx = c; this.quietAt = 0; this.bufs = new Map(); // AudioBuffer 跟著 context 重建；波形（pcm）留著不用重算
     const comp = c.createDynamicsCompressor(); // 六隻狗同時叫也不會爆
     comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 12; comp.attack.value = 0.002; comp.release.value = 0.15;
     const trim = c.createGain(); trim.gain.value = 0.56; comp.connect(trim); // 壓縮器會自動加約 5dB，扣回來
@@ -44,8 +50,6 @@ class Sound {
     soft.curve = k; trim.connect(soft); soft.connect(c.destination); this.out = soft;
     this.sfxBus = c.createGain(); this.sfxBus.gain.value = this.vol.sfx; this.sfxBus.connect(comp);
     this.musicBus = c.createGain(); this.musicBus.gain.value = this.vol.music * MUSIC_GAIN; this.duckBus = c.createGain(); this.musicBus.connect(this.duckBus); this.duckBus.connect(comp); this.duckEnd = 0;
-    c.onstatechange = () => { if (this.ctx === c && c.state !== 'running') this._resume(false); };
-    if (this.song) this._startSong(this.song.t);
   }
   _listen() {
     if (this.listening || typeof document === 'undefined') return; this.listening = true;
@@ -95,7 +99,9 @@ class Sound {
     if (!sfxName(name)) { if (!this.warned.has(name)) { this.warned.add(name); console.warn('沒有這個音效：' + name); } return; }
     if (!this.ready) return;
     opts = opts || {};
-    const v = Math.floor(Math.random() * variants(name)), n = sfxName(name);
+    const n = sfxName(name), k = variants(name); let v = Math.floor(Math.random() * k);
+    if (k > 1) { if (v === this.lastV[n]) v = (v + 1) % k; this.lastV[n] = v; } // 不連續播同一個版本
+    if (n === 'chew') { const c = (this.chewer ||= createChew())(opts.obj || opts.mat || '', this.ctx.currentTime, Math.random()); if (!c) return; opts = { ...opts, vol: c.vol * (opts.vol ?? 1), rate: c.rate, soft: !tonalChew(opts) }; }
     if (n === 'wag') opts = { ...wagOpts(opts.amp ?? 0.6), soft: true };
     this._start(this._buffer(sfxKey(name, opts, v), () => synthSfx(name, opts, v)), opts);
     if (LEAD.has(n)) this._duck(this._buffer(sfxKey(name, opts, v)).duration * 0.8);
@@ -103,7 +109,9 @@ class Sound {
   /** 狗叫：每次都重新合成，所以沒有兩聲一模一樣 */
   bark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, pan = 0, vol = 1 } = {}) {
     if (!this.ready) return;
-    const p = synthBark(dogId, { loud, pitch, dur, seed: Math.random() * 2 ** 32 }), b = this.ctx.createBuffer(1, p.length, SR);
+    const now = this.ctx.currentTime, b0 = this.lastBark[dogId], quick = b0 && now >= b0.t && now - b0.t < 1.8, n = quick ? b0.n + 1 : 0;
+    this.lastBark[dogId] = { t: now, n }; // 連續叫：招牌句 → 短 → 短 → 招牌句……
+    const p = synthBark(dogId, { loud, pitch, dur, seed: Math.random() * 2 ** 32, short: n % 3 > 0 }), b = this.ctx.createBuffer(1, p.length, SR);
     b.getChannelData(0).set(p); this._start(b, { vol, pan }); this._duck(b.duration);
   }
   /** 問話反應期每格呼叫，給尾巴位置 -1..1；甩得大才會「咻」，幅度越大越高。壓住就沒聲音。 */

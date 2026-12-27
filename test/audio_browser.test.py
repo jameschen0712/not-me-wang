@@ -3,7 +3,7 @@
 用法 python3 test/audio_browser.test.py"""
 import math, os, random, struct, subprocess, sys, tempfile, time, wave
 from playwright.sync_api import sync_playwright
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); PORT = 8192
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); PORT = 8822
 ok = True
 def check(n, c, info=''):
     global ok; ok &= bool(c); print(('PASS ' if c else 'FAIL ') + n, info, flush=True)

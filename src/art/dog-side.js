@@ -323,12 +323,12 @@ function sideCrumbs(ctx, crumbs, F, S) {
 function sideCone(ctx, W, back) {
   const X = 1.42;
   if (back) { shape(ctx, oval(X, 0.02, 0.42, 1.75, 4, 0.02, 14), { fill: '#c4d5da', w: W }); return; }
-  ctx.save(); ctx.globalAlpha *= 0.62;
+  ctx.save(); ctx.globalAlpha *= 0.34; // 夠透明，小圖上也看得到表情
   blob(ctx, [[-0.72, 0.3], [-0.5, -0.3, 1], [X - 0.02, -1.72, 1], [X - 0.36, -0.8], [X - 0.42, 0.1], [X - 0.34, 1], [X, 1.76, 1], [-0.3, 1.05, 1]], '#eaf4f6'); ctx.restore();
   line(ctx, [[-0.5, -0.32], [X, -1.74]], W * 1.1, INK, 0.8, 0.8); line(ctx, [[-0.3, 1.06], [X, 1.77]], W * 1.2, INK, 0.8, 0.8);
   line(ctx, [[X, -1.73], [X - 0.36, -0.85], [X - 0.43, 0.06], [X - 0.35, 0.95], [X, 1.77]], W * 1.1, INK, 0.8, 0.8);
-  line(ctx, [[-0.42, -0.1], [X - 0.36, -0.7]], 0.07, '#8ba6af'); line(ctx, [[-0.44, 0.9], [X - 0.34, 0.92]], 0.07, '#8ba6af');
-  ctx.save(); ctx.translate(0.5, 0.98); ctx.rotate(0.3); for (const r of [0.6, -0.6]) { ctx.save(); ctx.rotate(r); shape(ctx, [[-0.3, -0.09, 1], [0.3, -0.1, 1], [0.32, 0.09, 1], [-0.28, 0.1, 1]], { fill: '#f3bd8a', w: 0.08, n: 2 }); ctx.restore(); } ctx.restore();
+  line(ctx, [[0.1, -0.72], [0.62, -1.08]], 0.12, '#fbffff', 0.6, 0.6);
+  ctx.save(); ctx.translate(0.62, 1.2); ctx.rotate(0.35); ctx.scale(0.8, 0.8); for (const r of [0.6, -0.6]) { ctx.save(); ctx.rotate(r); shape(ctx, [[-0.3, -0.09, 1], [0.3, -0.1, 1], [0.32, 0.09, 1], [-0.28, 0.1, 1]], { fill: '#f3bd8a', w: 0.08, n: 2 }); ctx.restore(); } ctx.restore();
 }
 function debris(ctx, P, t, cols) {
   const x = P.head.x + 40, y = P.head.y + 22;

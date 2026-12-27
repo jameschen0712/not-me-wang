@@ -45,6 +45,9 @@ const CHEW = {
 const MAT = { sofa: 'cloth', pillow: 'cloth', slipper: 'leather', cake: 'wet', plant: 'leaf', paper: 'paper', beanbag: 'foam', chair: 'wood', trash: 'metal', flour: 'puff', shoe: 'hide', bear: 'toy' };
 const matOf = o => CHEW[o.mat] ? o.mat : MAT[o.obj || o.objId] || MAT[o.mat] || 'cloth';
 
+/** 有音高的材質，自己的麥克風可能誤認成人聲，播的時候要提高門檻 */
+export const tonalChew = o => ['toy', 'hide', 'leather', 'foam'].includes(matOf(o || {}));
+
 // ---- 東西壞掉 ----
 const debris = (r, sec, lo, hi) => grains(r, sec, 22, { f: [lo, hi], q: 9, len: 0.012, amp: u => (1 - u) ** 1.5 });
 const rip = (r, sec, a, b) => noise(r, sec, t => (0.35 + 0.65 * Math.abs(Math.sin(t * 160 + 9 * Math.sin(t * 31)))) * Math.min(1, t / 0.01) * (1 - t / sec) ** 0.4, sweep(a, b, sec), { q: 1.3 });
@@ -86,7 +89,7 @@ const chime = (notes, gap, d) => seq(notes.length * gap + d * 4, ...notes.map((f
 // [配方, 目標響度 dB, 變化數]
 export const SFX = {
   // 拆家
-  chew:    [(r, o) => CHEW[matOf(o)](r, o), -21, 3],
+  chew:    [(r, o) => CHEW[matOf(o)](r, o), -21, 5],
   level:   [(r, o) => seq(0.42, [0, noise(r, 0.05, hit(0.010, 0.0008), 2300, { q: 0.7 })], [0.085, noise(r, 0.06, hit(0.014), 900, { q: 1 }), 0.8], [0.085, thud(160, 0.035), 0.9], [0.17, bell([740, 880, 1109, 1480][clamp(o.level | 0, 0, 3)], 0.05, 0.22), 0.45]), -15.5, 2],
   break:   [(r, o) => BREAK[matOf(o)](r, o), -14.5, 2],
   crash:   [r => BREAK.leaf(r), -14.5, 2],
@@ -102,6 +105,10 @@ export const SFX = {
   shutter: [r => seq(0.4, [0, noise(r, 0.02, hit(0.004, 0.0005), 3800, { q: 0.8 })], [0.0, thud(320, 0.008), 0.5], [0.075, noise(r, 0.03, hit(0.007, 0.0005), 2300, { q: 0.8 }), 0.9], [0.11, tone(0.2, sweep(420, 620, 0.2), t => 0.3 * Math.min(1, t / 0.02) * Math.min(1, (0.2 - t) / 0.03), [[1, 1], [2, 0.6], [3, 0.5]]), 0.4]), -16.5, 1],
   // 主人回家
   keys:    [r => { const o = make(1.3); for (let i = 0; i < 17; i++) { const at = i < 9 ? i * 0.055 + r() * 0.03 : 0.72 + (i - 9) * 0.045 + r() * 0.03, f = 2300 + r() * 3300; mix(o, tone(0.22, f, hit(0.03 + r() * 0.03, 0.0008), [[1, 1], [1.51, 0.6, 20], [2.33, 0.35, 40]]), at, 0.3 + 0.7 * r()); } return mix(o, noise(r, 0.05, hit(0.008), 1500, { q: 2 }), 1.12, 0.9); }, -17, 2],
+  // 敲門：叩、叩……咚！中間故意停半拍，讓狗嚇到兩次
+  knock:   [r => { const o = make(1.15); for (const [at, g, f] of [[0, 0.7, 340], [0.2, 0.8, 330], [0.52, 1.15, 285]]) { mix(o, tone(0.3, sweep(f * 1.35, f, 0.02), hit(0.04, 0.001), [[1, 1], [1.62, 0.7, 8], [2.7, 0.5, 18], [4.3, 0.3, 40]]), at, g); mix(o, noise(r, 0.05, hit(0.008, 0.0006), 1500, { q: 0.8 }), at, 0.9 * g); } const d = SR * 0.071 | 0; for (let i = d; i < o.length; i++) o[i] += o[i - d] * 0.22; return o; }, -14.5, 2],
+  // 吞口水：嘴巴「嗒」→ 喉嚨往下「咕」→ 彈回來「嘟」
+  gulp:    [r => seq(0.62, [0, noise(r, 0.02, hit(0.003, 0.0004), 2300, { q: 2 }), 0.6], [0.09, tone(0.15, t => 760 - 2900 * t, t => Math.sin(Math.PI * t / 0.15) ** 0.7, [[1, 1], [2, 0.5], [3, 0.25]])], [0.25, tone(0.12, sweep(300, 820, 0.09), t => Math.sin(Math.PI * t / 0.12), [[1, 1], [2, 0.4]]), 0.9], [0.38, noise(r, 0.2, t => Math.sin(Math.PI * t / 0.2), 1300, { q: 1.5 }), 0.12]), -17, 2],
   door:    [r => seq(1.25, [0, noise(r, 0.04, hit(0.007), 1900, { q: 2 })], [0.0, thud(260, 0.02), 0.7], [0.12, tone(0.62, t => 210 + 170 * t + 26 * Math.sin(t * 17) + 7 * Math.sin(t * 43), t => Math.min(1, t / 0.08) * Math.min(1, (0.62 - t) / 0.15) * (0.45 + 0.55 * Math.abs(Math.sin(t * 41))), [[1, 1], [2, 0.8], [3, 0.7], [4, 0.5], [6, 0.35], [8, 0.2]]), 0.3],
     [0.86, thud(105, 0.08), 1.3], [0.86, noise(r, 0.08, hit(0.018), 900, { q: 0.8 }), 0.9]), -16.5, 1],
   // 審問
@@ -112,9 +119,12 @@ export const SFX = {
   reveal:  [r => { const o = make(1.9); for (const [f, g, k] of [[523, 1, 2.6], [1046, 0.8, 3.2], [1244, 0.55, 3.6], [1568, 0.5, 4], [2093, 0.35, 5], [2790, 0.28, 7], [3730, 0.16, 10]]) mix(o, tone(1.85, t => f * (1 + 0.0015 * Math.sin(t * 33)), t => Math.min(1, t / 0.0015) * Math.exp(-t * k), [[1, 1], [1.004, 0.5]]), 0, 0.42 * g);
     for (const f of [262, 311, 392, 466]) mix(o, brass(0.32, f, t => Math.min(1, t / 0.008) * Math.min(1, (0.32 - t) / 0.05) * Math.exp(-t * 5), 1.2), 0, 0.26); mix(o, noise(r, 0.12, hit(0.02, 0.0006), 1800, { q: 0.6 }), 0, 0.9); mix(o, thud(150, 0.09), 0, 0.7); return mix(o, cymbal(r, 1.1), 0, 0.3); }, -14, 1],
   // 結果
-  caught:  [() => { const n = [[0, 0.2, 370], [0.23, 0.2, 349], [0.46, 0.75, 330]]; return seq(1.3, ...n.map(([at, l, f], i) => [at, brass(l, t => f * (i < 2 ? 1 : 1 - 0.09 * t + 0.03 * Math.sin(t * 34)), t => Math.min(1, t / 0.02) * Math.min(1, (l - t) / 0.06) * (0.6 + 0.4 * Math.abs(Math.cos(t * (i < 2 ? 14 : 17)))), 1.2)])); }, -16, 1],
+  caught:  [(r, o, v) => { const n = v % 2 ? [[0, 0.13, 392], [0.15, 0.13, 392], [0.3, 0.2, 311], [0.53, 0.7, 294]] : [[0, 0.2, 370], [0.23, 0.2, 349], [0.46, 0.75, 330]]; return seq(1.3, ...n.map(([at, l, f], i) => [at, brass(l, t => f * (i < n.length - 1 ? 1 : 1 - 0.09 * t + 0.03 * Math.sin(t * 34)), t => Math.min(1, t / 0.02) * Math.min(1, (l - t) / 0.06) * (0.6 + 0.4 * Math.abs(Math.cos(t * (i < n.length - 1 ? 14 : 17)))), 1.2)])); }, -16, 2],
   // 被冤枉：悲情小提琴一小句，滑音滑到底
-  wronged: [r => violin(r, [[0, 659, 0.34], [0.34, 698, 0.30], [0.64, 659, 0.30], [0.94, 523, 0.36], [1.30, 494, 0.32], [1.62, 440, 1.1]], 2.75), -16.5, 1],
+  wronged: [(r, o, v) => violin(r, [
+    [[0, 659, 0.34], [0.34, 698, 0.30], [0.64, 659, 0.30], [0.94, 523, 0.36], [1.30, 494, 0.32], [1.62, 440, 1.1]],
+    [[0, 880, 0.55], [0.55, 831, 0.28], [0.83, 698, 0.30], [1.13, 659, 0.95]],
+    [[0, 440, 0.24], [0.24, 523, 0.24], [0.48, 659, 0.62], [1.10, 622, 0.26], [1.36, 587, 0.95]]][v % 3], [2.75, 2.15, 2.4][v % 3]), -16.5, 3],
   safe:    [r => seq(0.95, [0, bell(784, 0.07, 0.3)], [0.09, bell(988, 0.07, 0.3)], [0.18, bell(1319, 0.13, 0.6)], [0.42, noise(r, 0.42, t => Math.sin(Math.PI * t / 0.42) ** 1.5, sweep(1700, 700, 0.42), { q: 2 }), 0.45]), -16.5, 1],
   treat:   [() => seq(0.75, [0, bell(1568, 0.11, 0.6)], [0.07, bell(2093, 0.13, 0.65)]), -18, 1],
   lose:    [() => chime([523, 466, 392], 0.13, 0.09), -18, 1],
@@ -138,10 +148,24 @@ export const SFX = {
 
 for (const [n, db, v] of [['shout', -13.5, 2], ['shoutHeard', -15, 2], ['shoutSafe', -18, 2], ['ownerAsk', -15.5, 3], ['ownerSigh', -16, 2], ['ownerVerdict', -15, 1]]) SFX[n] = [OWNER[n], db, v];
 /** 重要的聲音：播的時候配樂自動讓開 */
-export const LEAD = new Set(['shout', 'shoutHeard', 'ownerAsk', 'ownerSigh', 'ownerVerdict', 'ask', 'reveal', 'wronged', 'drumroll']);
+export const LEAD = new Set(['shout', 'shoutHeard', 'ownerAsk', 'ownerSigh', 'ownerVerdict', 'ask', 'reveal', 'wronged', 'drumroll', 'knock']);
 
 /** 甩尾一下該多高、多大聲：幅度越大越高越急，但永遠比狗叫小很多 */
 export const wagOpts = amp => { const a = clamp(+amp || 0); return { rate: 0.75 + 0.95 * a, vol: 0.25 + 0.75 * a }; };
+/**
+ * 咬東西的節奏：引擎固定每 0.45 秒通知一次，照播會像機關槍。
+ * 變成「用力、輕、中、換口氣……」的嚼法，每樣東西各走各的；好幾隻一起咬時也不會糊成一片。
+ * 回傳 (物品, 秒, 亂數0..1) → null（這下不出聲）或 {vol, rate}
+ */
+export function createChew() {
+  const S = {}, PAT = [[1, 0.55, 0.8, 0], [0.9, 0.6, 0, 1.1, 0.5], [0.7, 0.7, 1.15, 0, 0, 0.6], [1, 0, 0.85, 0.5]]; let any = -9;
+  return (obj, t, r) => {
+    let s = S[obj]; if (!s || t - s.t > 1.4 || t < s.t) s = S[obj] = { pat: PAT[0], i: 0, n: 0 };
+    s.t = t; if (s.i >= s.pat.length) { s.i = 0; s.pat = PAT[1 + Math.floor(r * 997 % 3)]; }
+    const v = s.pat[s.i++]; s.n++; if (!v || t - any < 0.14 && t >= any) return null; any = t;
+    return { vol: v * (0.88 + 0.24 * r) * Math.max(0.72, 1 - s.n * 0.012), rate: (v > 1 ? 0.9 : 1.02) * (0.9 + 0.22 * (r * 7 % 1)) }; // 咬久了慢慢變成背景
+  };
+}
 /** 尾巴追蹤器：每格餵位置 v(-1..1) 與秒數，該「咻」時回傳幅度，否則 0。壓得住（小晃）就完全沒聲音 */
 export function createTail({ calm = 0.3, minGap = 0.09 } = {}) {
   let v0 = 0, t0 = -9, turn = 0, dir = 0, done = true, last = -9;
@@ -159,6 +183,7 @@ export function createTail({ calm = 0.3, minGap = 0.09 } = {}) {
 export const ALIAS = {
   button: 'tap', click: 'tap', camOn: 'shutter', photo: 'shutter', catbreak: 'catBreak', cat: 'meow', footstep: 'step', countdown: 'tick', tock: 'tick',
   shoutheard: 'shoutHeard', shoutsafe: 'shoutSafe', owner: 'ownerAsk', sigh: 'ownerSigh', judge: 'ownerVerdict', violin: 'wronged', sad: 'wronged', clash: 'reveal', dang: 'reveal', tail: 'wag',
+  postcard: 'shutter', snap: 'shutter', swallow: 'gulp', knocking: 'knock',
   drum: 'drumroll', roll: 'drumroll', hit: 'caught', miss: 'safe', free: 'safe', coin: 'treat', levelup: 'level', broken: 'break', smash: 'break',
   camwarn: 'camWarn', camon: 'shutter', rewind: 'tape', ding: 'notify', warn: 'camWarn', bubble: 'cone', pop: 'cone', error: 'deny', phase: 'whoosh', open: 'door',
 };
@@ -167,7 +192,7 @@ export const sfxName = n => SFX[n] ? n : ALIAS[n] || null;
 /** 算出一個音效的波形；同樣的 (name, opts, variant) 結果一定相同 */
 export function synthSfx(name, opts = {}, variant = 0) {
   const n = sfxName(name); if (!n) return null;
-  const [fn, target] = SFX[n], out = fn(rng(1000 + variant * 7919 + n.length * 131), opts || {}), dc = new SVF(45, 0.7);
+  const [fn, target] = SFX[n], out = fn(rng(1000 + variant * 7919 + n.length * 131), opts || {}, variant), dc = new SVF(45, 0.7);
   for (let i = 0; i < out.length; i++) out[i] = dc.run(out[i]).hp; // 去直流
   return level(fade(out, 0.0004, 0.012), target);
 }

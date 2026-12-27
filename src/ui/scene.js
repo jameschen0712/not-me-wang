@@ -26,10 +26,12 @@ export function paintRoom(ctx, i, X, Y, W, H, e, t, o = {}) {
     drawDog(ctx, d.dog, p.px, p.py, p.scale, { t: t + (d.dog.length * 0.37), act: d.act, dir: d.dir, crumbs: d.crumbs, cone: d.cone, bark: d.bark || 0, pose: d.pose || undefined, crumbColor: d.act === 'bite' || d.pose === 'busted' ? nearest(e.objects, i, d) : null })
   } })
   list.sort((a, b) => a.y - b.y).forEach(q => q.f())
-  if (o.names) for (const d of e.dogs || []) { if (!d._p || d.anon) continue
+  const tags = mine => { for (const d of e.dogs || []) { if (!d._p || d.anon || !!d.me !== mine || (o.names === 'me' && !d.me)) continue
     const s = clamp(W / 27, 12, 18) + (d.me ? 2 : 0), y = d._p.py - dogTop(d.dog, d.act) * d._p.scale - 13
-    label(ctx, d.me ? '你' : dogById[d.dog].name, clamp(d._p.px, 26, W - 26), Math.max(12, y), s, d.me ? { bg: '#ffcf24', fg: '#2a2025', line: '#2a2025' } : { bg: 'rgba(42,32,37,.78)' }) }
+    label(ctx, d.me ? '你' : dogById[d.dog].name, clamp(d._p.px, 26, W - 26), Math.max(12, y), s, d.me ? { bg: '#ffcf24', fg: '#2a2025', line: '#2a2025' } : { bg: 'rgba(42,32,37,.78)' }) } }
+  if (o.names) tags(false)
   o.over && o.over(ctx, W, H)
+  if (o.names) tags(true)   // 自己的牌子永遠在最上面
   ctx.restore()
 }
 // 每隻狗站著多高（畫一次量出來），名牌才不會蓋到臉

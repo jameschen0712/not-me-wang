@@ -13,6 +13,8 @@ export const MOOD = {
   shock:    { p: 0.17, grow: 1.32, brow: -0.25, by: -13, ear: 1, mouth: 'gape', sweat: 1, bolt: 1 },
   smug:     { p: 0.5, lid: 0.46, lb: 0.14, brow: 0.12, by: 1, lx: 0.55, ly: 0.05, tilt: -0.1, ear: 0.1, mouth: 'smirk', lift: 1 },
   busted:   { p: 0.2, grow: 1.26, brow: -0.3, by: -10, ear: 0.9, mouth: 'hold', sweat: 1 }, // 嘴裡還咬著東西，被當場看到
+  proud:    { shut: 'joy', proud: 1, brow: 0.12, by: -7, tilt: -0.13, ear: 0.55, mouth: 'grin' }, // 贏了：笑到眼睛不見。連冤冤都不裝了
+  grudge:   { p: 0.5, lid: 0.34, la: 0.34, brow: 0.42, by: 4, tilt: 0.07, ear: -0.3, mouth: 'puff' }, // 不服氣：鼓著臉瞪人
   sleep:    { shut: 'sleep', brow: -0.12, by: 5, tilt: 0.1, ear: -0.6, mouth: 'sleep', zzz: 1 },
 };
 
@@ -43,7 +45,7 @@ export function drawDogFace(ctx, dogId, cx, cy, size, o = {}) {
     ctx.translate(0, -10 - hop + breathe * 0.7);
     ctx.rotate((m.tilt || 0) * (dogId === 'dou' ? -1 : 1) + (S.howl ? 0 : Math.sin(t * 31) * 0.03 * bark));
     ctx.scale(fs * (1 - bark * 0.03), fs * (1 + bark * 0.03));
-    head(ctx, dogId, S, m, { t, bark, look: o.look, mood: o.mood, crumbs, cone, amp, seed, chew: o.crumbColor, still: o.blink === false }); // blink:false＝定格圖不要剛好眨眼
+    head(ctx, dogId, S, m, { t, bark, look: o.look, mood: o.mood, crumbs, cone, amp, seed, crown: o.crown, chew: o.crumbColor, still: o.blink === false }); // blink:false＝定格圖不要剛好眨眼
     ctx.restore();
     if (cone) layer(ctx, 'coneF', -90, 14, 176, 50, coneFront);
     if (pd) pointingPaw(ctx, dogId, S, pd, t);
@@ -298,7 +300,17 @@ export function head(ctx, id, S, m, a) {
   crumbBits(ctx, a.crumbs, S.my + (open > 0 ? 2 + open * 8 : 0), S, open);
   ctx.restore();
   ears(ctx, id, S, e, a.cone, t, true);
+  if (a.crown) crown(ctx, id, clamp(a.crown), t);
   effects(ctx, S, m, a);
+}
+// 歪皇冠。k 0..1 從天上掉下來、彈一下
+const CROWN_Y = { yuan: -50, mochi: -43, awoo: -49, chili: -47, sugar: -43, dou: -68 };
+function crown(ctx, id, k, t) {
+  const fall = k < 0.6 ? 1 - (k / 0.6) ** 2 : Math.sin((k - 0.6) / 0.4 * Math.PI) * 0.1;
+  ctx.save(); ctx.translate(5, CROWN_Y[id] - fall * 150); ctx.rotate(0.24 + fall * 0.8 + Math.sin(t * 5) * 0.02); ctx.scale(1.12, 1.12);
+  shape(ctx, [[-23, 3, 1], [-29, -25, 1], [-14, -12, 1], [0, -33, 1], [14, -12, 1], [29, -25, 1], [23, 3, 1], [0, 7]], { fill: '#ffcf24', w: 4.6, in: c => { blob(c, [[6, -34], [34, -30], [30, 10], [2, 10]], '#f0a51f'); blob(c, [[-30, -4], [0, -1], [30, -4], [30, 12], [-30, 12]], '#e23b3b'); } });
+  line(ctx, [[-24, -5], [0, -2], [24, -5]], 3); for (const [x, y] of [[-29, -26], [0, -34], [29, -26]]) shape(ctx, oval(x, y, 4.6, 4.6, 2), { fill: '#fff6d8', w: 2.8 }); for (const x of [-12, 0, 12]) dot(ctx, x, 1.6, 2.3, '#fff6d8');
+  ctx.restore();
 }
 // 冤冤的呆毛：跟著心情垮掉、炸開、打結
 function cowlick(ctx, m, e, t) {
@@ -323,6 +335,7 @@ function eyes(ctx, id, S, m, a) {
   for (const s of [-1, 1]) {
     const big = s < 0 ? E.asym : 1, rx = E.rx * g * big, ry = E.ry * g * big * (blink === 1 ? 0.5 : 1), x = s * E.x * (g > 1.2 ? 1.06 : 1), y = by;
     if (m.shut === 'sleep') { line(ctx, [[x - rx * 0.9, y + 2], [x, y + 8], [x + rx * 0.9, y + 1]], 5, S.line === INK ? INK : '#171013'); if (S.lash) lashes(ctx, x, y + 3, rx, 6, s, true); }
+    else if (m.shut === 'joy') { line(ctx, [[x - rx * 0.95, y + 5], [x - rx * 0.42, y - 5.5], [x + rx * 0.42, y - 5.5], [x + rx * 0.95, y + 5]], 6, L0, 0.6, 0.6); if (S.lash) lashes(ctx, x, y - 2, rx, ry * 0.6, s, false); }
     else if (blink === 2) { // 閉上的那一瞬間
       line(ctx, [[x - rx * 0.95, y - 1], [x - rx * 0.4, y + 5.5], [x + rx * 0.4, y + 5.5], [x + rx * 0.95, y - 1]], 5.2, L0, 0.55, 0.55);
       for (const [q, dy] of [[0.35, 6], [0.78, 3.4]]) line(ctx, [[x + s * rx * q, y + dy], [x + s * (rx * q + 3.4), y + dy + 5.4]], 3, L0, 0.9, 0.3);
@@ -353,7 +366,7 @@ function eyes(ctx, id, S, m, a) {
     // 眉毛
     const B = S.brow, lift = m.lift ? (s > 0 ? -9 : 3) : 0;
     let ang = m.brow || 0;
-    if (B.fix) ang = Math.min(B.fix + (ang > 0 ? 0.1 : ang * 0.35), -0.3); // 冤冤：再兇也是八字眉
+    if (B.fix && m.proud) ang = 0.2; else if (B.fix) ang = Math.min(B.fix + (ang > 0 ? 0.1 : ang * 0.35), -0.3); // 冤冤：再兇也是八字眉
     if (bark && !B.fix) ang = lerp(ang, S.cool ? 0.1 : 0.4, bark);
     const gy = (g - 1) * E.ry, y0 = B.y + (m.by || 0) * (B.fix ? 0.7 : 1) - gy * 0.8 + lift - bark * 6, x0 = s * (E.x + 1);
     const c = Math.cos(ang), n = Math.sin(ang), L = B.len / 2;
@@ -451,6 +464,15 @@ function mouth(ctx, id, S, m, a, open, gape, howl) {
       c([[-24, y + 2], [-12, y + 6], [0, y + 1, 1], [12, y + 6], [24, y + 2]], 5);
       for (const s of [-1, 1]) shape(ctx, [[s * 10 - 4.4, y + 4, 1], [s * 10, y + 13, 1], [s * 10 + 4.4, y + 4, 1]], { fill: '#fffdf4', w: 2.8 });
       const p = t * 0.8 % 1; for (const [dx, o2] of [[-12, 0], [14, 0.5]]) { const v = (p + o2) % 1; ctx.save(); ctx.globalAlpha *= 1 - v; shape(ctx, [[dx - 3, y + 30 + v * 26, 1], [dx + 3, y + 28 + v * 26, 1], [dx + 1, y + 35 + v * 26, 1]], { fill: col[1] || col[0], w: 2.4, n: 2 }); ctx.restore(); }
+    } else if (kind === 'grin') { // 咧嘴大笑
+      const q = Math.sin(t * 13) * 0.8, W = S.nr * 1.5 + 11;
+      shape(ctx, [[-W, y, 1], [-W * 0.5, y + 4], [0, y + 2], [W * 0.5, y + 4], [W, y, 1], [W * 0.82, y + 14 + q], [0, y + 24 + q], [-W * 0.82, y + 14 + q]], { fill: '#6e1f2c', w: 4.8, in: g => { shape(g, [[-W * 0.7, y + 26], [-W * 0.3, y + 14 + q], [W * 0.3, y + 14 + q], [W * 0.7, y + 26]], { fill: '#f08a8c', w: 3 }); blob(g, [[-W, y - 4], [W, y - 4], [W * 0.9, y + 6.5], [0, y + 8.5], [-W * 0.9, y + 6.5]], '#fffdf4'); line(g, [[-W * 0.9, y + 6.5], [0, y + 8.5], [W * 0.9, y + 6.5]], 2.4, L, 1, 1); } });
+      for (const s of [-1, 1]) line(ctx, [[s * (W - 1), y - 5], [s * (W + 4), y - 1], [s * (W + 2), y + 4]], 4, L);
+      for (const s of [-1, 1]) dot(ctx, s * (S.eye.x + 13), S.eye.y + 17, 6.5, 'rgba(240,120,110,.55)', 4.4);
+    } else if (kind === 'puff') { // 鼓臉
+      const q = Math.sin(t * 9) * 0.6;
+      c([[0, ny + 5], [0, y + 1]]); c([[-10, y + 9], [-4, y + 4 + q], [3, y + 7 - q], [10, y + 3]], 5);
+      for (const s of [-1, 1]) { const x = s * (S.eye.x + 11); dot(ctx, x, y - 1, 9, 'rgba(236,110,100,.42)', 7); line(ctx, [[x - s * 5, y + 9], [x + s * 5, y + 7], [x + s * 9, y - 2]], 3.2, L); }
     } else if (kind === 'whistle') {
       const q = 1 + Math.sin(t * 7) * 0.12;
       shape(ctx, oval(-9, y + 5, 5.4 * q, 6 * q, 2), { fill: '#6e1f2c', w: 4.2 });
@@ -471,7 +493,7 @@ function mouth(ctx, id, S, m, a, open, gape, howl) {
   // 鼻子
   shape(ctx, [[-nr * 1.12, ny - nr * 0.35], [-nr * 0.5, ny - nr * 0.78], [nr * 0.5, ny - nr * 0.78], [nr * 1.12, ny - nr * 0.35], [nr * 0.72, ny + nr * 0.38], [0, ny + nr * 0.78], [-nr * 0.72, ny + nr * 0.38]], { fill: S.nose, w: 2.6 });
   blob(ctx, oval(-nr * 0.4, ny - nr * 0.32, nr * 0.34, nr * 0.2, 1, 0.05, 8, -0.3), '#8d7f86');
-  if (m.shut) { const r = 5 + (Math.sin(t * 1.6) + 1) * 5; dot(ctx, nr + r * 0.8, ny + 2 - r * 0.2, r + 1.6, INK); dot(ctx, nr + r * 0.8, ny + 2 - r * 0.2, r, '#d7eef6'); dot(ctx, nr + r * 0.5, ny - r * 0.4, r * 0.25, '#fff'); }
+  if (m.shut === 'sleep') { const r = 5 + (Math.sin(t * 1.6) + 1) * 5; dot(ctx, nr + r * 0.8, ny + 2 - r * 0.2, r + 1.6, INK); dot(ctx, nr + r * 0.8, ny + 2 - r * 0.2, r, '#d7eef6'); dot(ctx, nr + r * 0.5, ny - r * 0.4, r * 0.25, '#fff'); }
 }
 function note(ctx, x, y, a, c) {
   ctx.save(); ctx.globalAlpha *= clamp(a, 0, 1);

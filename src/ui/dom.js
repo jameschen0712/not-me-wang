@@ -34,12 +34,22 @@ export function icon(name, color = 'currentColor', size) {
   return s
 }
 
+// 剛換畫面時，手指可能還在上一個畫面的節奏裡：o.guard 的按鈕 0.8 秒內不理會
+let changed = -1e9
+export const markScreen = () => { changed = performance.now() }
+export const fresh = () => performance.now() - changed < 800
+// 不等 click：第二根手指不會產生 click，壓著尾巴時也要能點別隻狗。鍵盤操作照樣走 click
+export function press(el, fn) {
+  el.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); fn(e) })
+  el.addEventListener('click', e => { if (e.detail === 0) fn(e) })
+  return el
+}
 // 所有按鈕都走這裡：按下有聲音、會往下沉
 export function btn(label, onclick, o = {}) {
   const b = h('button', { type: 'button', class: 'btn ' + (o.cls || ''), 'aria-label': o.aria, 'data-t': o.t },
     o.icon ? icon(o.icon) : null, typeof label === 'string' ? h('span', { class: 'lb' }, label) : label)
   b.addEventListener('pointerdown', () => { if (!b.disabled) sfx(o.sfx || 'tap') })
-  b.addEventListener('click', e => { if (!b.disabled) onclick && onclick(e) })
+  b.addEventListener('click', e => { if (b.disabled || (o.guard && fresh())) return; onclick && onclick(e) })
   return b
 }
 

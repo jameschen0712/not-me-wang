@@ -70,7 +70,8 @@ export class House extends Shell {
   }
   event(e, app) {
     const v = app.session.view, now = app.t
-    if (e.e === 'level') { const o = objById[e.objId]; this.fx.push({ k: 'level', o, at: now, mine: e.id === v.me.id, lv: e.level }); if (e.id === v.me.id) { sfx('level', { level: e.level }); app.shake(4) } }
+    if (e.e === 'knock') { sfx('knock'); app.shake(20); app.buzz(120); this.flash = { m: '咚咚！主人在敲門！', at: now, tone: 'bad' }; this.knock = now }
+    else if (e.e === 'level') { const o = objById[e.objId]; this.fx.push({ k: 'level', o, at: now, mine: e.id === v.me.id, lv: e.level }); if (e.id === v.me.id) { sfx('level', { level: e.level }); app.shake(4) } }
     else if (e.e === 'chew') { sfx('chew', { obj: e.objId, level: (v.house && v.house.objects.find(o => o.id === e.objId) || {}).level || 0 }); this.fx.push({ k: 'chew', o: objById[e.objId], at: now }) }
     else if (e.e === 'noTarget') { sfx('deny'); this.flash = { m: '這間沒得咬了，換一間', at: now } }
     else if (e.e === 'taken') { sfx('deny'); this.flash = { m: '這個已經有主了，咬別的', at: now } }
@@ -100,7 +101,7 @@ export class House extends Shell {
     else if (left < 12) this.say('主人快回來了！')
     else if (near.in) this.say(near.lv ? `按住「咬」，把${near.d.name}咬得更爛` : `按住「咬」，咬${near.d.name}`)
     else this.say(sv.crumbs.length && Math.floor(t / 3) % 2 ? '臉上有碎屑！碰別的狗就能蹭過去' : '按住「咬」，狗會自己過去')
-    cls(this.alarm, 'on', !!here || !!sh); cls(this.alarm, 'live', sh ? sh.heard : here && cam.state === 'on'); if (sh) text(this.alarm, sh.heard ? '嘴巴沒停！' : '不准咬！'); else if (here) text(this.alarm, cam.state === 'warn' ? '裝乖！' : '不准動！')
+    const kn = keys && t - (this.knock ?? -9) < 0.9; cls(this.alarm, 'on', !!here || !!sh || kn); if (kn) { css(this.alarm, 'top', '34%'); text(this.alarm, '咚咚！') } cls(this.alarm, 'live', sh ? sh.heard : here && cam.state === 'on'); if (sh) text(this.alarm, sh.heard ? '嘴巴沒停！' : '不准咬！'); else if (here) text(this.alarm, cam.state === 'warn' ? '裝乖！' : '不准動！')
     cls(this.biteB, 'ready', !!near && !here && !sh); cls(this.biteB, 'hide', keys)
     const pts = hs.objects.reduce((a, o) => a + (o.owner === me.id && o.level ? RULES.points[o.level - 1] : 0), 0)
     if (this._pts !== pts) { if (this._pts != null) { this.treat.parentNode.classList.remove('bump'); void this.treat.offsetWidth; this.treat.parentNode.classList.add('bump') } this._pts = pts; this.treat.textContent = pts }
@@ -116,12 +117,12 @@ export class House extends Shell {
       const chew = {}; for (const f of this.fx) if ((f.k === 'chew' || f.k === 'cat') && t - f.at < 0.3) chew[f.o.id] = 1 - (t - f.at) / 0.3
       const hot = near && near.d.room === i ? near : null
       paintRoom(ctx, i, r.x, r.y, r.w, r.h, { objects: hs.objects.map(o => ({ ...o, shake: chew[o.id] || 0 })), dogs: dogs.filter(d => d.room === i), cat: ct }, t, {
-        names: true, under: (ob, d, p) => { if (hot && hot.id === ob.id) glow(ctx, p, t, hot.in || this.bite ? 1 : 0.45) },
+        names: H > w * 1.02 ? 'me' : true, under: (ob, d, p) => { if (hot && hot.id === ob.id) glow(ctx, p, t, hot.in || this.bite ? 1 : 0.45) },
         over: (c, W, Hh) => this.over(c, i, W, Hh, hs, v, t, near, me, cam) })
     })
     if (sh) { const k = t - (this.yell || t), tall = H > w * 1.02, x = w * (tall ? 0.5 : me.room === 1 ? 0.17 : 0.5), shout = ART['drawShout']; ctx.fillStyle = `rgba(226,59,59,${sh.heard ? 0.34 : 0.2})`; ctx.fillRect(0, 0, w, H)
-      if (shout) { const W = Math.min(w * (tall ? 0.96 : 0.34), H * 0.75), low = tall && me.room === 0; shout(ctx, x, tall ? H * (low ? 0.66 : 0.3) : H * 0.42, W, { t, k: Math.min(1, k / 0.45) }) } else drawOwnerHand(ctx, x, H * 0.3 - (1 - Math.min(1, k * 6)) * H * 0.5, Math.min(w * 0.6, H * 0.42), { t, pose: 'stop' })
-      css(this.alarm, 'top', Math.round(H * (tall && me.room !== 0 ? 0.62 : 0.06)) + 'px'); cls(this.alarm, 'on', !shout || sh.heard) }
+      if (shout) { const W = Math.min(w * (tall ? 0.94 : 0.34), H * 0.7), low = tall && me.room === 0; const hh = W * 1.34; ctx.globalAlpha = k > 0.9 ? clamp(1 - (k - 0.9) * 3, 0.28, 1) : 1; shout(ctx, x, tall ? (low ? H - hh / 2 : Math.min(H * 0.5, hh / 2 + 4)) : H * 0.42, W, { t, k: Math.min(1, k / 0.45) }); ctx.globalAlpha = 1 } else drawOwnerHand(ctx, x, H * 0.3 - (1 - Math.min(1, k * 6)) * H * 0.5, Math.min(w * 0.6, H * 0.42), { t, pose: 'stop' })
+      css(this.alarm, 'top', Math.round(H * (tall && me.room !== 0 ? 0.74 : 0.05)) + 'px'); cls(this.alarm, 'on', !shout || sh.heard); cls(this.alarm, 'long', sh.heard) } else cls(this.alarm, 'long', false)
     if (here && !sh) { const q = H > w * 1.02 ? rs[me.room === 1 ? 0 : 1] : null; css(this.alarm, 'top', Math.round(q ? q.y + q.h * 0.28 : rs[0].y + rs[0].h * 0.08) + 'px')
       ctx.save(); const r = rs[me.room], on = cam.state === 'on' || Math.floor(t * 9) % 2; ctx.strokeStyle = on ? '#e23b3b' : '#ffcf24'; ctx.lineWidth = 10; ctx.strokeRect(r.x + 5, r.y + 5, r.w - 10, r.h - 10); ctx.restore() }
     const r = rs[me.room], mp = pos(me.room, me.x, me.y, r.w, r.h)
@@ -139,8 +140,8 @@ export class House extends Shell {
     if (me.room === i) { if (i < 2) door(W, ROOMS[i + 1].name, 1); if (i > 0) door(0, ROOMS[i - 1].name, -1) }
     // 誰咬的（狗都在現場，看得到）
     for (const o of hs.objects) { const d = objById[o.id]; if (d.room !== i) continue; const p = pos(i, d.x, d.y, W, H), hot = near && near.id === o.id
-      const y = Math.max(26, p.py - objTop(o.id, o.level) * p.scale - 14), side = hot ? (me.x > d.x ? -1 : 1) * 24 : 0
-      if (hot && (near.in || o.prog > 0)) ring(ctx, p.px + side, y, o, t, me, big)
+      const y = Math.max(26, p.py - objTop(o.id, o.level) * p.scale - 14)
+      if (hot && (near.in || o.prog > 0)) ring(ctx, p.px, y, o, t, me, big)
       else if (o.level) { const own = o.owner === 'cat' ? null : v.players.find(q => q.id === o.owner); token(ctx, p.px, y, own, o.level, t, own && own.id === me.id) }
       else if (o.prog > 0) ring(ctx, p.px, y, o, t, me, 0.62 * big)
     }

@@ -37,7 +37,9 @@ export const CRUMBS = { white: { name: '白色碎屑', color: '#fffdf5' }, brown
 
 export const RULES = {
   minPlayers: 3, maxPlayers: 6,
-  time: { leave: 5, mischief: 60, pick: 15, keys: 8, interrogate: 75, verdict: 25, truth: 0 /* 依內容長度 */, score: 12 },
+  time: { leave: 5, mischief: 60, pick: 12, keys: 8, interrogate: 75, verdict: 25, truth: 0 /* 依內容長度 */, score: 12 },
+  timeQuick: { leave: 4, keys: 5 },   // 只玩審問時改用這些長度（其餘同 time），主人才不會空等太久
+  timeOf: (mode, phase) => (mode === 'quick' && RULES.timeQuick[phase]) || RULES.time[phase] || 0,
   truthItemFull: 6, truthItemQuick: 4.5, truthEnd: 7,   // 真相階段：每件幾秒（完整版／只玩審問）、背叛名單＋點心結算幾秒
   points: [1, 2, 3],            // 第 n 級值 n 塊點心
   looks: 1, camWarn: 0.7, camOn: 3,
@@ -52,7 +54,9 @@ export const RULES = {
   maxAccuse: 2,                 // 每隻狗最多被指幾件
   catObjects: (players) => Math.max(1, 7 - players),
   guiltyTail: 1.8, coneStillsTail: true,   // coneStillsTail：戴羞恥圈的狗尾巴不晃（改 false 就照晃）
-  dogSpeed: 30, biteRange: 15, rubRange: 7, rubCooldown: 3,
+  dogSpeed: 30, biteRange: 15, biteSide: 10, biteFront: 4, biteSlide: 0.25,   // 開咬時滑到東西旁邊 biteSide、前方 biteFront 的位置，花 biteSlide 秒
+  knockGap: 1,                  // 主人敲門最少隔幾秒
+  rubRange: 7, rubCooldown: 3,
   autoBarkEvery: 20,            // 沒開麥的狗平均幾秒忍不住叫一聲
 };
 // 狗離東西多遠（前後只算一半，因為畫面上前後看起來比較近）。能不能咬＝reach(狗, 東西) <= RULES.biteRange，引擎、電腦、介面都用這個

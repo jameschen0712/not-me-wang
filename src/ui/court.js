@@ -1,5 +1,5 @@
 // 審問與判決：嫌犯指認照。這是整個遊戲最重要的畫面。
-import { h, btn, canvas, begin, Layer, cls, text, clear, clamp, back, easeOut, sheet, icon, still, css } from './dom.js'
+import { h, btn, press, markScreen, fresh, canvas, begin, Layer, cls, text, clear, clamp, back, easeOut, sheet, icon, still, css } from './dom.js'
 import { Shell } from './shell.js'
 import { RULES, ROOMS, objById, dogById } from '../data.js'
 import { drawDogFace, drawCatFace, drawDogArm, drawOwnerHand, drawDogRear, dogRearTail } from './deps.js'
@@ -38,7 +38,8 @@ export class Court extends Shell {
     this.panel.append(this.watch, this.lie, this.askRow, h('div', { class: 'prow' }, this.docs(), this.submit))
   }
   doSubmit() {
-    const v = this.s.view; if (v.phase === 'interrogate' && v.court.asksLeft > 0 && !this.sure) { this.sure = this.app.t; sfx('deny'); return }
+    const v = this.s.view; if (fresh()) return
+    if (v.phase === 'interrogate' && v.court.asksLeft > 0 && !this.sure) { this.sure = this.app.t; sfx('deny'); return }
     sfx('stamp'); if (v.phase === 'verdict') sfx('ownerVerdict'); this.s.send({ t: 'submit' }); this.sure = null
   }
   // ── 狗的面板：左邊壓尾巴、右邊叫 ──
@@ -78,9 +79,10 @@ export class Court extends Shell {
     b.addEventListener('pointermove', e => { if (!st || e.pointerId !== st.id) return
       if (!st.drag && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 9 && this.canAssign()) { st.drag = true; this.sel = it.o.id; this.drag = it.o; this.ghost.hidden = false; sfx('grab') }
       if (st.drag) { const r = this.stage.getBoundingClientRect(); this.ghost.style.transform = `translate(${e.clientX - r.left - 48}px,${e.clientY - r.top - 66}px)`; this.over = this.slotAt(e.clientX, e.clientY - 14) } })
-    const end = e => { if (!st) return; const d = st.drag; st = null; if (d) { this.ghost.hidden = true; this.drag = null; const to = this.over; this.over = null; if (to && e.type === 'pointerup') this.assign(it.o.id, to); this.sel = null; this.skip = true } }
+    const end = e => { if (!st) return; const d = st.drag; st = null; if (d) { this.ghost.hidden = true; this.drag = null; const to = this.over; this.over = null; if (to && e.type === 'pointerup') this.assign(it.o.id, to); this.sel = null; this.skip = performance.now() } }
     b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end)
-    b.addEventListener('click', () => { if (this.skip) { this.skip = false; return } if (this.s.view.court.ask) return; sfx('grab'); this.sel = this.sel === it.o.id ? null : it.o.id })
+    b.addEventListener('click', () => { if (performance.now() - (this.skip ?? -999) < 90) return   // 滑鼠拖完會多一個 click；手指不會
+      if (this.s.view.court.ask) return; sfx('grab'); this.sel = this.sel === it.o.id ? null : it.o.id })
   }
   canAssign() { const v = this.s.view; return this.own && v.court && !v.court.ask }
   slotAt(x, y) { for (const s of this.slots || []) { const r = s.b.getBoundingClientRect(); if (x > r.left && x < r.right && y > r.top && y < r.bottom) return s.id } return null }
@@ -100,8 +102,8 @@ export class Court extends Shell {
     if (this.slots) return
     this.slots = [...v.court.dogs.map(d => d.id), 'cat'].map(id => {
       const me = id === v.me.id, p = v.players.find(q => q.id === id), stick = h('div', { class: 'sticks' }), nm = h('b', null, nameOf(v, id)), st = h('span', { class: 'ok' }, '想好了')
-      const b = h('button', { type: 'button', class: 'slot' + (me ? ' me' : ''), 'data-t': 'slot-' + (id === 'cat' ? 'cat' : id), 'aria-label': nameOf(v, id), onclick: () => this.tapSlot(id) }, stick, st, h('span', { class: 'plate' }, nm, h('small', null, id === 'cat' ? '貓' : me ? '你' : p.name)))
-      return { id, b, stick, st }
+      const b = h('button', { type: 'button', class: 'slot' + (me ? ' me' : ''), 'data-t': 'slot-' + (id === 'cat' ? 'cat' : id), 'aria-label': nameOf(v, id) }, stick, st, h('span', { class: 'plate' }, nm, h('small', null, id === 'cat' ? '貓' : me ? '你' : p.name)))
+      press(b, () => this.tapSlot(id)); return { id, b, stick, st }
     })
     clear(this.slotW, this.slots.map(s => s.b))
   }
@@ -129,6 +131,7 @@ export class Court extends Shell {
 
   frame(t, dt) {
     const v = this.s.view, c = v && v.court; if (!c) return; const a = c.ask, react = a && a.stage === 'react', reveal = a && a.stage === 'reveal', verdict = v.phase === 'verdict', P = id => v.players.find(p => p.id === id)
+    if (this._ph !== v.phase) { this._ph = v.phase; markScreen(); this.sure = null }
     this.buildEvidence(v); this.buildSlots(v); this.time(this.s.left(), { hurry: 10, quiet: !!a })
     cls(this.el, 'asking', !!a); cls(this.el, 'react', react); cls(this.el, 'verdict', verdict)
     const aLeft = a ? Math.max(0, a.left - (performance.now() - this.s.viewAt) / 1000) : 0
@@ -150,8 +153,8 @@ export class Court extends Shell {
     if (reveal) c.dogs.forEach(d => { if (!d.point) return; const L = c.dogs.filter(q => q.point === d.point); arms.push(this.arm(d.id, d.point, back(rk), P, (L.indexOf(d) - (L.length - 1) / 2) * 0.34)) })
     else if (react && !this.own) { const me = c.dogs.find(d => d.id === v.me.id), to = this.my || me.point; if (to) arms.push(this.arm(me.id, to, 0.95 + Math.sin(t * 8) * 0.03, P, 0)) }
     const draw = q => drawDogArm(ctx, q.dog, q.x0, q.y0, q.x1, q.y1, q.f, clamp(q.k, 0.05, 1.06)); this.hands = Object.fromEntries(arms.map(q => [q.id, q.side]))
-    arms.filter(q => q.far).forEach(draw); for (const s of this.slots) this.suspect(ctx, s, v, c, t, dt, react, reveal); arms.filter(q => !q.far).forEach(draw)
-    if (reveal) for (const s of this.slots) { const n = c.dogs.filter(d => d.point === s.id).length; if (n && rk > 1) fatText(ctx, n === 1 ? '1 票' : `${n} 票`, s.cx, s.y + 24, Math.min(30, s.w * 0.17), { fill: '#e23b3b', stroke: '#fff8ea', outer: 0.3, wobble: 0.5 }) }
+    arms.filter(q => q.far).forEach(draw); for (const s of this.slots) this.suspect(ctx, s, v, c, t, dt, react, reveal); arms.filter(q => !q.far).forEach(draw); for (const s of this.slots) if (s.id !== 'cat') this.card(ctx, s, c, c.dogs.find(q => q.id === s.id))
+    if (reveal) for (const s of this.slots) { const n = c.dogs.filter(d => d.point === s.id).length; if (n && rk > 1) fatText(ctx, n === 1 ? '1 票' : `${n} 票`, s.x + s.w - Math.min(30, s.w * 0.17) * 1.25, s.y + 20, Math.min(30, s.w * 0.17), { fill: '#e23b3b', stroke: '#fff8ea', outer: 0.3, wobble: 0.5 }) }
     if (!this.own) this.barkFrame(t)
     else this.ownerFrame(v, c, a, t, react, reveal, verdict, aLeft)
   }
@@ -168,20 +171,24 @@ export class Court extends Shell {
     if (s.id === 'cat') { cls(s.st, 'on', false); return drawCatFace(ctx, s.cx + dx, s.cy, s.f, { t }) }
     const d = c.dogs.find(q => q.id === s.id), me = s.id === v.me.id, p = v.players.find(q => q.id === s.id), m = this.sm[s.id] || (this.sm[s.id] = { a: 0, wild: 0 })
     const goal = me ? (react ? this.tail.a : Math.sin(t * 3) * 0.12) : react ? d.tail : Math.sin(t * 3 + s.x) * 0.14; m.a += (goal - m.a) * Math.min(1, dt * 18); m.wild += ((react ? Math.abs(goal) : 0) - m.wild) * Math.min(1, dt * 2.6)
-    const [mood, bark] = this.mood(d, v, t), tgt = reveal && d.point ? this.slots.find(q => q.id === d.point) : null
+    const off = p.on === false; let [mood, bark] = this.mood(d, v, t); if (off) { mood = 'sleep'; bark = 0 } const tgt = reveal && d.point ? this.slots.find(q => q.id === d.point) : null
     const hop = bark > 0 && !still() ? -bark * s.f * 0.05 : 0
+    ctx.save(); if (off) ctx.globalAlpha = 0.5
     drawDogFace(ctx, p.dog, s.cx + dx, s.cy + hop, s.f, { t: t + s.x, mood, bark, crumbs: d.crumbs, cone: d.cone, tail: m.a, tailAmp: d.cone ? 0 : clamp(m.wild * 1.1, 0.12, 1), hide: this.hands[s.id], look: tgt ? { x: clamp((tgt.cx - s.cx) / 120, -1, 1), y: clamp((tgt.cy - s.cy) / 120, -1, 1) } : mood === 'away' ? { x: 1, y: -0.3 } : { x: 0, y: 0.1 } })
-    cls(s.st, 'on', react && (d.pointed || (me && this.my)))
+    ctx.restore(); text(s.st, off ? '斷線了' : '想好了'); cls(s.st, 'off', off); cls(s.st, 'on', off || (react && (d.pointed || (me && this.my))))
     if (bark > 0.05) { const u = this.app.voiceOf(s.id); fatText(ctx, u.pitch > 0.6 ? '嗚～' : u.pitch < 0.4 ? '吼！' : '汪！', s.cx + s.f * 0.4, s.cy - s.f * 0.36, clamp(s.f * (0.12 + u.loud * 0.1), 16, 40), { wobble: 1, fill: '#fff8ea' }) }
     // 每次問話尾巴晃多大
+  }
+  // 晃動紀錄卡：畫在手的上面
+  card(ctx, s, c, d) {
     cls(s.b, 'has-log', !!c.log.length)
-    if (c.log.length) { const big = s.w > 230, cw = big ? 48 : s.w < 150 ? 15 : 20, n = c.log.length, bw = cw * n + 6, bh = big ? 44 : 26, x = s.x + s.w - bw - 4, y = s.y + s.h - bh - 3; ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 2; rr(ctx, x, y, bw, bh, 3); ctx.fill(); ctx.stroke()
+    if (c.log.length) { const big = s.w > 230, cw = big ? 48 : s.w < 150 ? 15 : 20, n = c.log.length, bw = cw * n + 6; css(s.b, '--logw', bw + 10 + 'px'); const bh = big ? 44 : 26, x = s.x + s.w - bw - 4, y = s.y + s.h - bh - 3; ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 2; rr(ctx, x, y, bw, bh, 3); ctx.fill(); ctx.stroke()
       c.log.forEach((l, i) => { const X = x + 3 + cw * i, V = l.tails[d.id] || 0; if (big) objectIn(ctx, l.objId, 1, X + cw / 2, y + 12, 30, { fit: 18 }); if (d.cone) { ctx.fillStyle = '#2a2025'; ctx.fillRect(X + 4, y + bh - 14, cw - 8, 3) } else if (big) wagLine(ctx, X + 2, y + 32, cw - 4, 15, V); else { const q = 4 + Math.min(1, V * 1.3) * (bh - 9); ctx.fillStyle = wagColor(V); ctx.fillRect(X + 3, y + bh - 3 - q, cw - 6, q) } }) }
   }
   talk(v, c, a, t, react, reveal, verdict) {
     const nt = this.note && t - this.note.at < 1.9 ? this.note : null, boss = v.players.find(p => p.id === v.ownerId).name
     if (nt) return this.say(nt.m, nt.tone || '')
-    if (reveal) { const n = {}; c.dogs.forEach(d => { if (d.point) n[d.point] = (n[d.point] || 0) + 1 }); const top = Object.entries(n).sort((x, y) => y[1] - x[1])[0]; return this.say(!top ? '沒有狗敢指人……' : top[1] > 1 ? `${top[1]} 隻狗都指${nameOf(v, top[0])}！` : '大家指的都不一樣！', 'bad') }
+    if (reveal) { const n = {}; c.dogs.forEach(d => { if (d.point) n[d.point] = (n[d.point] || 0) + 1 }); const top = Object.entries(n).sort((x, y) => y[1] - x[1])[0]; const who = c.dogs.filter(d => d.point); return this.say(!top ? '沒有一隻狗敢說話' : who.length === 1 ? `只有${nameOf(v, who[0].id)}敢指人` : top[1] > 1 ? `${top[1]} 隻狗都指${nameOf(v, top[0])}！` : '大家指的都不一樣！', 'bad') }
     if (this.own) { if (react) return this.say('看誰的尾巴壓不住！', 'bad')
       if (verdict) return this.say(this.sel ? '點一隻狗，或處長' : '把證物拖到兇手身上，最多一隻兩件'); if (this.sel) return this.say(c.asksLeft ? '問大家，或直接點兇手' : '點兇手，把這件算給牠')
       return this.say(c.asksLeft ? `點一樣證物來問，還能問 ${c.asksLeft} 次` : '問完了，把證物拖到兇手身上') }
@@ -200,7 +207,7 @@ export class Court extends Shell {
   lies(v, c, t) {
     const g = begin(this.lie), L = c.log[c.log.length - 1]; if (!g || !L) return; const { ctx, w, h: H } = g, n = c.dogs.length, cw = w / n, k = clamp((t - this.revealAt) * 1.6)
     ctx.fillStyle = '#fff8ea'; ctx.fillRect(0, 0, w, H); ctx.fillStyle = 'rgba(47,125,99,.18)'; for (let y = 10; y < H; y += 12) ctx.fillRect(0, y, w, 1.5)
-    c.dogs.forEach((d, i) => { const x = cw * i, s = Math.min(38, cw * 0.36), V = L.tails[d.id] || 0; if (i) { ctx.fillStyle = '#2a2025'; ctx.fillRect(x - 1, 0, 2, H) } badge(ctx, v.players.find(p => p.id === d.id).dog, x + s / 2 + 6, H * 0.32, s); ctx.fillStyle = d.cone ? '#2a2025' : wagColor(V); ctx.font = `900 ${Math.min(17, cw * 0.155)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(d.cone ? '戴著圈' : V < 0.25 ? '很穩' : V < 0.45 ? '有點晃' : '晃很大', x + s + 11, H * 0.32)
+    c.dogs.forEach((d, i) => { const x = cw * i, s = Math.min(38, cw * 0.36), V = L.tails[d.id] || 0; if (i) { ctx.fillStyle = '#2a2025'; ctx.fillRect(x - 1, 0, 2, H) } badge(ctx, v.players.find(p => p.id === d.id).dog, x + s / 2 + 6, H * 0.32, s); if (cw < 88) { ctx.fillStyle = d.cone ? '#2a2025' : wagColor(V); ctx.beginPath(); ctx.arc(x + cw - 13, H * 0.32, 7, 0, 7); ctx.fill() } else { ctx.fillStyle = d.cone ? '#2a2025' : wagColor(V); ctx.font = `900 ${Math.min(17, cw * 0.155)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(d.cone ? '戴著圈' : V < 0.25 ? '很穩' : V < 0.45 ? '有點晃' : '晃很大', x + s + 11, H * 0.32) }
       if (!d.cone) { ctx.save(); ctx.beginPath(); ctx.rect(x, 0, cw * k, H); ctx.clip(); wagLine(ctx, x + 8, H * 0.76, cw - 16, H * 0.36, V); ctx.restore() } })
   }
   tailFrame(v, t, dt, react) {
@@ -239,6 +246,6 @@ function drawTailPad(ctx, w, H, T, f, finger, dog, t) {
   drawDogRear(ctx, dog.id, cx, cy, size, { t, tail: T.a, force: f })
   if (!f) return void label(ctx, '戴著羞恥圈，這次不用壓', w / 2, 17, Math.min(17, w * 0.065))
   if (finger != null) { const fx = cx + finger * w * 0.42; ctx.fillStyle = 'rgba(42,32,37,.22)'; ctx.fillRect(fx - 2, 0, 4, H); ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(fx, H * 0.62, 16, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.arc(fx, H * 0.62, 7.5, 0, 7); ctx.fill() }
-  else { label(ctx, '左右拖，壓住尾巴', w / 2, 17, Math.min(17, w * 0.07)); const k = Math.sin(t * 5) * w * 0.16; ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx + k, H * 0.68, 13, 0, 7); ctx.fill(); ctx.stroke() }
+  else { label(ctx, '尾巴往哪甩，就往反方向輕輕拉', w / 2, 16, Math.min(17, w * 0.054)); const k = Math.sin(t * 5) * w * 0.16; ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx + k, H * 0.68, 13, 0, 7); ctx.fill(); ctx.stroke() }
 }
 void easeOut; void icon

@@ -43,7 +43,7 @@ export function stepCat(c, dt, env) {
     if (c.job.phase === 'go') {
       // 有狗先動口了：貓懶得搶，換一件
       if (!free(c.job.id)) { c.plan.unshift(env.t + rng.range(0.5, 2)); c.job = null; c.act = 'sit'; c.rest = 0.8; return; }
-      if (walkTo(c, def.room, def.x + (def.x > 50 ? -5 : 5), Math.min(28, def.y + 2), dt)) { c.job.phase = 'swipe'; c.job.left = rng.range(1.6, 2.6); }
+      if (walkTo(c, def.room, def.x + (c.room === def.room ? (c.x >= def.x ? 1 : -1) : c.room > def.room ? 1 : -1) * RULES.biteSide, Math.min(28, def.y + RULES.biteFront), dt)) { c.job.phase = 'swipe'; c.job.left = rng.range(1.6, 2.6); }
       return;
     }
     c.act = 'swipe'; c.dir = def.x >= c.x ? 1 : -1;

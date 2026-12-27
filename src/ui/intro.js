@@ -1,8 +1,9 @@
 // 每局開頭：清楚告訴你這局是主人還是狗；以及「只玩審問」時主人的等待畫面
-import { h, canvas, begin, Layer, clamp, back, text } from './dom.js'
+import { h, press, canvas, begin, Layer, clamp, back, text } from './dom.js'
 import { Shell } from './shell.js'
 import { drawDogFace, drawOwnerFeet } from './deps.js'
 import { heightWall } from './wall.js'
+import { sfx } from './sfx.js'
 import { fatText, label } from './type.js'
 import { door } from './office.js'
 
@@ -12,12 +13,12 @@ export class Intro extends Shell {
     const v = this.s.view; if (!v) return; this.t0 ??= t; const k = t - this.t0, own = v.me.role === 'owner', me = v.players.find(p => p.id === v.me.id), boss = v.players.find(p => p.id === v.ownerId)
     this.time(null); this.say(v.rounds > 1 ? `第 ${v.round} 局，總共 ${v.rounds} 局` : '')
     const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g; this.wall.paint(ctx, w, H, t)
-    const s = Math.min(w * 0.78, H * 0.5), cx = w / 2, cy = H * 0.56
+    const wide = w > H, s = wide ? H * 0.64 : Math.min(w * 0.78, H * 0.5), cx = w / 2, cy = H * (wide ? 0.55 : 0.56)
     if (own) drawOwnerFeet(ctx, cx, H * 0.9 - s * 0.62, s * 1.05, { t, leg: 320 })
     else drawDogFace(ctx, me.dog, cx, cy, s, { t, mood: me.cone ? 'sad' : 'innocent', bark: 0, cone: me.cone, tail: Math.sin(t * 7) * 0.6, tailAmp: 0.22, look: { x: Math.sin(t) * 0.5, y: 0 } })
-    const a = back(k * 2.2); ctx.save(); ctx.translate(w / 2, H * 0.14); ctx.scale(a, a); ctx.rotate(-0.03)
-    fatText(ctx, own ? '這局你是主人' : '這局你是狗', 0, 0, Math.min(62, w * 0.145), { fill: own ? '#bfe0ff' : '#ffcf24', drop: own ? '#2f74d0' : '#e23b3b', wobble: 0.8, maxW: w * 0.88 }); ctx.restore()
-    if (k > 0.7) { const q = clamp((k - 0.7) * 4), fs = Math.min(22, w * 0.05); ctx.globalAlpha = q
+    const a = back(k * 2.2); ctx.save(); ctx.translate(w / 2, H * (wide ? 0.12 : 0.14)); ctx.scale(a, a); ctx.rotate(-0.03)
+    fatText(ctx, own ? '這局你是主人' : '這局你是狗', 0, 0, wide ? Math.min(110, H * 0.15) : Math.min(62, w * 0.145), { fill: own ? '#bfe0ff' : '#ffcf24', drop: own ? '#2f74d0' : '#e23b3b', wobble: 0.8, maxW: w * 0.88 }); ctx.restore()
+    if (k > 0.7) { const q = clamp((k - 0.7) * 4), fs = wide ? Math.min(34, H * 0.045) : Math.min(22, w * 0.05); ctx.globalAlpha = q
       const lines = own ? ['你先去上班，回家再抓兇手'] : [`主人是${boss.name}，他一出門就開咬`, me.cone ? '戴羞恥圈：這局尾巴不會洩漏祕密' : null].filter(Boolean)
       lines.forEach((l, i) => label(ctx, l, w / 2, H * 0.9 - (lines.length - 1 - i) * fs * 1.9, fs, { bg: i ? '#e23b3b' : '#2a2025' })); ctx.globalAlpha = 1 }
   }
@@ -25,12 +26,14 @@ export class Intro extends Shell {
 
 const TIPS = ['被你說中一件，那隻狗的點心全歸你', '咬過東西的狗，尾巴比較難壓住', '嘴邊有碎屑，可能是別人蹭上去的', '處長也會弄壞東西，別冤枉狗', '每隻狗最多只能算牠兩件']
 export class Waiting extends Shell {
-  constructor(app) { super(app, 'waiting'); this.s = app.session; this.cv = canvas('full'); this.tip = h('p', { class: 'tip' }); this.stage.append(this.cv, this.tip); this.i0 = Math.floor(Math.random() * TIPS.length) }
+  constructor(app) { super(app, 'waiting'); this.s = app.session; this.cv = canvas('full'); this.tip = h('p', { class: 'tip' }); this.stage.append(this.cv, this.tip); this.knocked = -9
+    press(this.cv, () => { const v = this.s.view; if (!v || v.phase !== 'pick' || this.app.t - this.knocked < 0.25) return; this.knocked = this.app.t; this.n = (this.n || 0) + 1; sfx('knock'); this.app.buzz(40); this.app.shake(5); this.s.send({ t: 'knock' }) }); this.i0 = Math.floor(Math.random() * TIPS.length) }
   frame(t) {
     const v = this.s.view; if (!v) return; this.t0 ??= t; const keys = v.phase === 'keys'
-    this.time(this.s.left(), { quiet: true }); this.say(keys ? '到家了！裡面好像有腳步聲……' : '你在門外，狗狗們正在做壞事')
+    this.time(this.s.left(), { quiet: true }); if (keys && this.s.left() < 2.8 && !this.opened) { this.opened = 1; sfx('door'); setTimeout(() => sfx('ownerSigh'), 700) }
+    this.say(keys ? '到家了！裡面好像有腳步聲……' : this.n ? '再敲幾下，嚇嚇牠們' : '狗狗正在做壞事，敲門嚇牠們')
     text(this.tip, TIPS[(this.i0 + Math.floor((t - this.t0) / 4.5)) % TIPS.length])
-    const g = begin(this.cv); if (g) door(g.ctx, g.w, g.h, t, keys ? clamp((v.total - this.s.left() - 5.2) / 2.4) : 0)
+    const g = begin(this.cv); if (g) door(g.ctx, g.w, g.h, t, keys ? clamp((v.total - this.s.left() - 5.2) / 2.4) : 0, t - this.knocked)
   }
 }
 

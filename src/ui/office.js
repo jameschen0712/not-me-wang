@@ -5,7 +5,7 @@ import { ROOMS, dogById, RULES } from '../data.js'
 import { paintRoom, recTag, room } from './scene.js'
 import { drawTimeline } from './timeline.js'
 import { fatText } from './type.js'
-import { drawDoor } from './deps.js'
+import { drawDoorScene } from './deps.js'
 import { sfx } from './sfx.js'
 
 export class Office extends Shell {
@@ -56,7 +56,7 @@ export class Office extends Shell {
       else { const sh = live || o.photo; paintShot(ctx, w, H, sh, v, t, live); recTag(ctx, w, H, t, live ? `直播 ${ROOMS[sh.room].name}` : `照片 ${ROOMS[sh.room].name}`, !!live) } }
   }
   home(t, v) {
-    if (!this.kc) { this.kc = canvas('keys-cv'); clearStage(this.stage, h('div', { class: 'keysw' }, this.kc, btn('轉鑰匙', () => { this.turn = (this.turn || 0) + 1; this.tt = this.app.t; sfx('keys') }, { cls: 'big yellow', t: 'turnkey' }))) }
+    if (!this.kc) { this.kc = canvas('keys-cv'); clearStage(this.stage, h('div', { class: 'keysw' }, this.kc, btn('敲門嚇牠們', () => { this.turn = (this.turn || 0) + 1; this.tt = this.app.t; sfx('knock'); this.s.send({ t: 'knock' }) }, { cls: 'big yellow', t: 'turnkey' }))) }
     this.time(this.s.left(), { quiet: true }); if (this.s.left() < 2.8 && !this.opened) { this.opened = 1; sfx('door'); setTimeout(() => sfx('ownerSigh'), 700) }
     this.say(this.s.left() < 2.8 ? '我回來了！' : '到家了！裡面好像有腳步聲……')
     const g = begin(this.kc); if (g) door(g.ctx, g.w, g.h, t, clamp((v.total - this.s.left() - 5.2) / 2.4), t - (this.tt ?? -9))
@@ -72,8 +72,7 @@ export function paintShot(ctx, w, H, sh, v, t, live) {
 }
 // 門口：鑰匙聲中門慢慢打開
 export function door(ctx, w, H, t, open, since = 9) {
-  ctx.fillStyle = '#e9f0e4'; ctx.fillRect(0, 0, w, H); ctx.fillStyle = '#83c3a8'; ctx.fillRect(0, H * 0.5, w, H * 0.5); ctx.fillStyle = '#2f7d63'; ctx.fillRect(0, H * 0.5, w, 5); const fy = H * 0.93
-  ctx.fillStyle = '#5b3f2a'; ctx.fillRect(0, fy, w, H - fy); const S = Math.min(H * 0.88, w * 1.5), j = since < 0.3 ? Math.sin(since * 60) * 3 : 0
-  drawDoor(ctx, w / 2 + j, fy - S / 2 + S * 0.012, S, { t, open })
-  if (!open && Math.sin(t * 1.7) > 0.3) fatText(ctx, Math.sin(t * 0.6) > 0 ? '咚咚咚！' : '沙沙沙……', w / 2, H * 0.8, Math.min(32, w * 0.08), { wobble: 1 })
+  const j = since < 0.3 ? Math.sin(since * 60) * 7 : 0; ctx.save(); ctx.translate(j, 0); drawDoorScene(ctx, w, H, { t, open }); ctx.restore()
+  if (since < 0.7) { ctx.globalAlpha = clamp(2.4 - since * 3.4); fatText(ctx, '咚咚！', w / 2, H * 0.34, Math.min(80, w * 0.2) * (1 + since * 0.3), { wobble: 1, fill: '#ffcf24', drop: '#e23b3b' }); ctx.globalAlpha = 1 }
+  else if (!open && Math.sin(t * 1.7) > 0.3) fatText(ctx, Math.sin(t * 0.6) > 0 ? '咚咚咚！' : '沙沙沙……', w / 2, H * 0.8, Math.min(32, w * 0.08), { wobble: 1 })
 }

@@ -1,19 +1,23 @@
 // 電腦玩家。只看得到 viewFor(自己)，回傳要送出的 input；不碰引擎內部狀態。
 // 要像人：會猶豫、有反應延遲、會貪心、會手忙腳亂，主人的推理也會看走眼。
 import { RULES, ROOMS, objById, reach } from '../data.js';
+import { Tail, Hand } from './tailsim.js';
 
 // 主人推理的準度（調難度只動這裡）
-export const OWNER_SKILL = { fog: 0.5, crumb: 1.0, tail: 7.5, point: 0.2, photo: 5, heard: 1.1, cat: { 2: 1.1, 3: 0.55, 4: 0.1, 5: -0.6 }, calmTail: 0.29 };
-// cat＝多願意算給貓（依狗的數量）：狗少時貓真的做得多，一般人也比較常怪貓
+export const OWNER_SKILL = { fog: 0.3, crumb: 1.0, tail: 8, point: 0.2, photo: 5, heard: 1.1, cat: { 2: 0.4, 3: -0.6, 4: -1.5, 5: -2 }, calmTail: 0.33 };
+// cat＝多願意算給貓（依狗的數量，負的＝寧可算給狗）：狗少時貓真的做得多；狗多時貓頂多一件，猜狗比較划算
 
 const inReach = (d, o) => d.room === o.room && reach(d, o) <= RULES.biteRange;
 const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+
+// 壓尾巴的手法，比例當作一般朋友局的樣子
+const HAND_KINDS = ['steady', 'shaky', 'over', 'hold', 'free'], HAND_ODDS = [0.28, 0.32, 0.15, 0.2, 0.05];
 
 export function createBrain(rng) {
   return {
     // 個性：整場不變
     greed: rng.range(0.15, 1), nerve: rng.range(0, 1), honest: rng.range(0.05, 0.4),
-    calm: rng.range(0.6, 1.5), chatty: rng.range(0.5, 1.5), sharp: rng.range(0.75, 1.25),
+    hand: HAND_KINDS[rng.weighted(HAND_ODDS)], chatty: rng.range(0.5, 1.5), sharp: rng.range(0.75, 1.25),
     key: '', m: {},
   };
 }
@@ -27,6 +31,7 @@ export function think(b, v, dt, rng) {
   const out = [];
   if (v.me.role === 'owner') {
     if (v.phase === 'mischief') ownerWatch(b, m, v, rng, out);
+    else if (v.phase === 'pick' || (v.phase === 'keys' && v.office)) ownerKnock(m, v, rng, out);
     else if (v.phase === 'interrogate') ownerAsk(b, m, v, rng, out);
     else if (v.phase === 'verdict') ownerJudge(b, m, v, rng, out);
   } else if (v.phase === 'mischief') dogMischief(b, m, v, dt, rng, out);
@@ -153,7 +158,8 @@ function dogMischief(b, m, v, dt, rng, out) {
       if (m.wait > 0 || (h.shout && !m.on)) return;
       const o = h.objects.find(o => o.id === m.obj);
       if ((o.owner !== null && o.owner !== v.me.id) || o.level >= 3) { chew(m, false, out); m.state = 'think'; m.wait = rng.range(0.3, 1.1); return; }
-      if (m.on && me.act !== 'bite' && m.sent) { chew(m, false, out); m.sent = false; m.state = 'think'; m.wait = rng.range(0.3, 0.8); return; }
+      if (m.on) m.sent += dt;                                  // 剛開口會先滑到定位，等一下才判斷有沒有咬到
+      if (m.on && me.act !== 'bite' && m.sent > 0.6) { chew(m, false, out); m.sent = false; m.state = 'think'; m.wait = rng.range(0.3, 0.8); return; }
       if (o.level > m.lv) {
         m.lv = o.level;
         const got = h.objects.reduce((s, q) => s + (q.owner === v.me.id ? RULES.points[q.level - 1] ?? 0 : 0), 0);
@@ -161,7 +167,7 @@ function dogMischief(b, m, v, dt, rng, out) {
         if (!time || got >= m.goal || rng.chance(0.3 - b.greed * 0.2 + m.wide * 0.4)) { m.stopAt = m.t + rng.range(0.3, 0.9); }
       }
       if (m.stopAt && m.t >= m.stopAt) { m.stopAt = 0; chew(m, false, out); m.sent = false; m.state = 'think'; m.wait = rng.range(0.3, 1.2); return; }
-      if (m.on) m.sent = true; else m.sent = false;
+      if (!m.on) m.sent = 0;
       chew(m, true, out);
       return;
     }
@@ -241,7 +247,7 @@ function dogCourt(b, m, v, dt, rng, out) {
   if (m.ask !== a.objId) {
     m.ask = a.objId; m.at = 0;
     m.pointAt = rng.range(0.7, 4); m.barkIn = rng.range(0.3, 1.6);
-    m.luck = b.calm * rng.range(0.7, 1.4); m.ph = rng.range(0, 6); m.sp = rng.range(6, 11); m.lurch = 0;
+    m.wag = new Tail(rng.next()); m.hand = new Hand(rng.chance(0.85) ? b.hand : rng.pick(HAND_KINDS), rng);
     m.target = whom(b, v, a.objId, rng);
   }
   m.at += dt;
@@ -251,10 +257,9 @@ function dogCourt(b, m, v, dt, rng, out) {
     out.push({ t: 'bark', loud: rng.range(0.4, 1), pitch: clamp(0.5 + rng.gauss() * 0.16, 0, 1), dur: rng.range(0.12, 0.7) });
   }
   if (v.tailForce) {
-    // 用力壓著尾巴：平常小晃，偶爾失手甩一下
-    if (rng.chance(dt * 0.6)) m.lurch = rng.range(0.2, 0.6) * (rng.chance(0.5) ? 1 : -1);
-    m.lurch *= 0.86; m.ph += m.sp * dt;
-    out.push({ t: 'tail', v: clamp((Math.sin(m.ph) * 0.3 * m.luck + m.lurch) * v.tailForce, -1, 1) });
+    // 跟真人玩同一條尾巴：看著尾巴、慢半拍、手會抖
+    for (let k = 0; k < 6; k++) m.wag.step(dt / 6, v.tailForce, m.hand.step(dt / 6, m.wag.a));
+    out.push({ t: 'tail', v: m.wag.a });
   }
 }
 
@@ -274,6 +279,12 @@ function whom(b, v, objId, rng) {
 }
 
 // ───────────── 主人 ─────────────
+
+// 閒著就敲敲門，嚇嚇狗
+function ownerKnock(m, v, rng, out) {
+  m.knock ??= rng.range(1.5, 7);
+  if (m.t >= m.knock) { m.knock = m.t + rng.range(2.5, 7); if (rng.chance(0.6)) out.push({ t: 'knock' }); }
+}
 
 function ownerWatch(b, m, v, rng, out) {
   const f = v.office;
@@ -332,7 +343,10 @@ export function suspicion(v, fogOf, sharp = 1) {
       for (const l of c.log) {
         if (l.objId === o.id && !(d.cone && RULES.coneStillsTail)) {
           // 跟「一般人壓著尾巴大概晃多少」比；大家都很穩的話，戴羞恥圈看不到尾巴的那隻反而可疑
-          s += K.tail * sharp * ((l.tails[d.id] ?? 0) - K.calmTail);
+          // 有的狗天生愛晃：同一局別次問話牠晃多大，也拿來當牠的平常值
+          const rest = c.log.filter(q => q.objId !== o.id).map(q => q.tails[d.id] ?? 0), n = rest.length;
+          const usual = (K.calmTail * 2 + rest.reduce((a, x) => a + x, 0)) / (2 + n);
+          s += K.tail * sharp * ((l.tails[d.id] ?? 0) - usual);
         }
         if (l.objId === o.id) for (const from in l.points) if (l.points[from] === d.id) s += K.point;
       }

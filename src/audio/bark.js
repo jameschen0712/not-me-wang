@@ -130,8 +130,9 @@ export function mood({ loud, pitch, dur }) {
   return 'bark';
 }
 
-/** 算出一聲狗叫。回傳 Float32Array（SR=44100，單聲道） */
-export function synthBark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, seed = 1 } = {}) {
+/** short：同一隻連著叫時的簡短版「汪」，招牌句才不會一直重播。
+ * 算出一聲狗叫。回傳 Float32Array（SR=44100，單聲道） */
+export function synthBark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, seed = 1, short = false } = {}) {
   const dog = dogById[dogId] || dogById.yuan, r = rng(seed);
   loud = clamp(+loud || 0); pitch = clamp(+pitch || 0); dur = clamp(+dur || 0.2, 0.05, 2);
   const v = { ...(VOX[dog.id] || VOX.yuan), size: dog.voice.size, loud, f: dog.voice.base * 2 ** ((pitch - 0.5) * 1.5) * (0.97 + r() * 0.06) };
@@ -146,7 +147,8 @@ export function synthBark(dogId, { loud = 0.6, pitch = 0.5, dur = 0.3, seed = 1 
   } else if (how === 'howl' && dog.id !== 'awoo') {
     const l = clamp(0.35 + dur * 0.9, 0.7, 1.7), w = woof(r, v, { len: 0.12 });
     parts = [[0, w, 0.7], [0.12, howl(r, v, { len: l, top: 1.35, vib: dog.id === 'dou' ? 0.07 : 0.03 }), 1]];
-  } else parts = SAY[dog.id](r, v, dur);
+  } else if (short) parts = [[0, dog.id === 'awoo' ? howl(r, v, { len: 0.42, top: 1.45, vib: 0.02 }) : woof(r, v, { len: clamp(0.12 + dur * 0.18, 0.12, 0.24), mul: 0.94 + r() * 0.22, up: 1.2 + r() * 0.3, end: 0.6 + r() * 0.25 }), 1]];
+  else parts = SAY[dog.id](r, v, dur);
   const total = Math.max(...parts.map(([at, b]) => at + b.length / SR)), out = make(total + 0.12);
   for (const [at, b, g] of parts) mix(out, b, at, g / Math.max(0.05, 10 ** (loudness(b) / 20)) * 0.1);
   // 一點點房間感

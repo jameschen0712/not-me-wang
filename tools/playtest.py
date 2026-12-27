@@ -126,7 +126,7 @@ class Player:
             if time.time() > end: return False
             await asyncio.sleep(.1)
         x, y = b['x'] + b['w'] * fx, b['y'] + b['h'] * fy; vp = self.page.viewport_size
-        if not (0 <= x < vp['width'] and 0 <= y < vp['height']):
+        if not (0 <= x < vp['width'] and 0 <= y < vp['height']) or await self.page.evaluate("([s, x, y]) => { const b = document.querySelector(s), e = document.elementFromPoint(x, y); return !!(b && e && e !== b && !b.contains(e) && b.closest('.lob-main')) }", [sel, x, y]):   # 捲到看得見再按
             await self.page.evaluate("s => document.querySelector(s).scrollIntoView({block:'center'})", sel); b = await self.box(sel); x, y = b['x'] + b['w'] * fx, b['y'] + b['h'] * fy
         await self.h.tap(x, y, finger, hold); self.acts += 1; self.lastAct = time.time(); return True
 
@@ -200,6 +200,11 @@ class Player:
             await self.walk(0, 0); await self.bite(False)
             if cam['state'] == 'on': await self.shot(n + '-2house-camera')
             return
+        sh = hs.get('shout')
+        if sh:   # 主人大喊：一半的機會來不及放嘴
+            if not self.greed.get('slow' + str(int(s // 8)), None): self.greed['slow' + str(int(s // 8))] = self.rng.choice(['y', 'n'])
+            if self.greed['slow' + str(int(s // 8))] == 'n': await self.walk(0, 0); await self.bite(False)
+            return await self.shot(n + ('-2house-shout-caught' if sh.get('heard') else '-2house-shout'))
         if s > 30: await self.shot(n + '-2house-mid')
         if v['left'] < 9: await self.shot(n + '-2house-late')
         if me['act'] == 'bite' and self.biting: await self.shot(n + '-2house-bite')
@@ -222,7 +227,9 @@ class Player:
         if s > 1.5: await self.shot(n + '-2office-start')
         if o['looks'] and s > 24:
             await self.shot(n + '-2office-before'); ns = [f for f in o['feed'] if f['kind'] == 'noise']; await self.tap(f"cam-{ns[-1]['room'] if ns else 1}"); await asyncio.sleep(.2); return
-        if o['live']: await self.shot(n + '-2office-live')
+        if o['live']: await self.shot(n + '-2office-live'); return
+        if any(x['left'] > 0 for x in o.get('shouts', [])): await self.shot(n + '-2office-shouting')
+        elif o.get('shoutsLeft') and not o.get('shoutWait') and v['left'] > 6 and s > 12 and not o['cam'] and o['feed'] and o['feed'][-1]['kind'] == 'noise' and s - o['feed'][-1]['at'] < 2: await self.tap('shout'); await asyncio.sleep(.3)
         if o['photo'] and not o['cam']: await self.shot(n + '-2office-photo')
     async def do_keys(self, st, v):
         n = self.rn(v)
@@ -309,14 +316,14 @@ class Player:
         await asyncio.sleep(.12)
     async def do_score(self, st, v):
         n = self.rn(v)
-        if self.since() > 1.6: await self.shot(n + '-7score'); await self.tap('ready')
+        if self.since() > 1.6: await self.shot(n + '-7score'); self.run.a.speed <= 3 and self.run.fast <= 3 and await self.tap('ready')
         await asyncio.sleep(.2)
     async def do_final(self, st, v):
         await asyncio.sleep(1.8); await self.shot(f'8final{self.run.gameno}'); await asyncio.sleep(.5)
 
 
 class Run:
-    def __init__(self, a, tag): self.a, self.dir, self.items, self.t0, self.gameno = a, f'{a.out}/{tag}', dict(logs=[], audits={}, issues=[], sync=[]), time.time(), 1; os.makedirs(self.dir, exist_ok=True); self.pl = {}
+    def __init__(self, a, tag): self.a, self.dir, self.items, self.t0, self.gameno = a, f'{a.out}/{tag}', dict(logs=[], audits={}, issues=[], sync=[]), time.time(), 1; self.fast = 1; os.makedirs(self.dir, exist_ok=True); self.pl = {}
     def note(self, s): print(f'[{time.time() - self.t0:6.1f}] {s}', flush=True)
     def log(self, tag, k, t):
         if 'GL Driver' in t or 'willReadFrequently' in t: return
@@ -473,8 +480,10 @@ async def broken(r, a):
     r.note('② 中途加入 E'); E = await r.player('E390', DEVICES['A390'], '晚到的人', code, seen=True); await E.page.wait_for_selector('#nm'); await E.page.fill('#nm', '晚到的人'); await E.tap('go'); await asyncio.sleep(3); await look(E, '中途加入'); await E.shot('b2-late')
     r.note('③ C 直接關掉分頁'); C.stop = True; await C.page.close(); await asyncio.sleep(3); await look(A, 'C 走後 3 秒'); await A.shot('b3-left-3s'); r.note('   名單 ' + str(A.st['lobby']['players'])); await asyncio.sleep(9); await A.state(); r.note('   12 秒後 C 是電腦代打？ ' + str([p for p in (A.st.get('v') or {}).get('players', []) if p['name'].startswith('王大')])); await A.shot('b3-left-12s')
     r.note('④ 房主手機睡著 7 秒'); 
-    before = (B.st.get('v') or {}).get('phase'); A.play = False; await asyncio.sleep(.3); await A.cdp.send('Page.setWebLifecycleState', dict(state='frozen')); await asyncio.sleep(5); await look(B, '凍住 5 秒'); await B.shot('b4-host-frozen'); await asyncio.sleep(2); await A.cdp.send('Page.setWebLifecycleState', dict(state='active')); await A.page.bring_to_front(); await asyncio.sleep(2); await look(B, '醒來後'); await look(A, '醒來後'); await A.shot('b4-host-awake'); A.play = True
-    r.note('⑤ 打到最後（加速）'); await A.page.evaluate('__test.speed(6)'); await phase(B, 'final', 300); await asyncio.sleep(3); await look(E, '結局時'); await E.shot('b5-late-final')
+    before = (B.st.get('v') or {}).get('phase'); A.play = False; A.stop = True; loops[0].cancel(); await asyncio.sleep(.3); L0 = (await A.state())['left']
+    # 主執行緒整個停住 7 秒＝手機鎖屏／切到別的 App
+    await A.page.evaluate("setTimeout(() => { const e = Date.now() + 7000; while (Date.now() < e); }, 50)"); await asyncio.sleep(5); await look(B, '凍住 5 秒'); await B.shot('b4-host-frozen'); await asyncio.sleep(4); r.note(f"   睡 7 秒後倒數 {L0:.0f} → {(await A.state())['left']:.0f}"); A.stop = False; loops[0] = asyncio.create_task(A.loop()); await look(B, '醒來後'); await look(A, '醒來後'); await A.shot('b4-host-awake'); A.play = True
+    r.note('⑤ 打到最後（加速）'); r.fast = 6; await A.page.evaluate('__test.speed(6)'); await phase(B, 'final', 300); await asyncio.sleep(3); await look(E, '結局時'); await E.shot('b5-late-final')
     await A.tap('again'); await asyncio.sleep(2.5); await A.page.evaluate('__test.speed(1)'); await look(E, '再來一場'); s = await look(A, '再來一場'); r.note('   名單 ' + str([(p['name'], p['bot'], p['on']) for p in s['v']['players']])); E.st and E.st.get('v') or r.issue('E', '再來一場後，中途加入的人沒有進到遊戲'); await E.shot('b5-late-again')
     r.note('⑥ 其他真人都走，只剩房主'); 
     for p in (B, E):
@@ -509,6 +518,9 @@ async def touch(r, a):
     for k in range(6): await A.h.move(x['cx'], x['cy'] + k * 4, 4)
     await A.h.up(4); await asyncio.sleep(.3); r.note('拖一點點又放開：' + str(await asg()))
     await drag(ob[0], 'cat'); r.note('改拖給貓：' + str(await asg())); await A.tap('submit'); await asyncio.sleep(.3); r.note('按不問了第一下：' + await A.page.evaluate("document.querySelector('[data-t=submit]').innerText + '／' + __test.view.phase")); await A.shot('t-sure')
+    r.note('── 「看頒獎」連點兩下會不會按到結局畫面的別顆 ──'); H = A if A.st['host'] else B; await H.page.evaluate("__test.speed(8); setInterval(() => { const v = __test.view; if (v && v.phase === 'truth') __test.send({ t: 'ready' }) }, 100)"); await H.page.wait_for_function("__test.view.phase === 'score' && __test.view.round === __test.view.rounds", timeout=120000); await H.page.evaluate('__test.speed(.2)'); await asyncio.sleep(1.2); b = await H.box('[data-t=ready]'); await H.shot('t-score-last')
+    o = B if H is A else A; await o.tap('ready'); await asyncio.sleep(.5); await H.h.tap(b['cx'], b['cy']); await asyncio.sleep(.22); await H.h.tap(b['cx'], b['cy']); await asyncio.sleep(1.2); s = await H.state(); r.note(f"   連點中央：{s['key']} {s.get('v') and s['v']['phase']}"); s.get('v') or r.issue('A', '「看頒獎」連點兩下，全場被帶回大廳'); await H.shot('t-final')
+    f = {t: await H.box(f'[data-t={t}]') for t in ('again', 'share', 'tolobby')}; r.note(f"   看頒獎 y {b['y']:.0f}~{b['y'] + b['h']:.0f}；結局按鈕 " + str({k: (round(q['x']), round(q['y']), round(q['x'] + q['w']), round(q['y'] + q['h'])) for k, q in f.items() if q}))
 
 
 async def main():

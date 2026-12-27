@@ -1,7 +1,7 @@
 // 進入點：決定現在該顯示哪個畫面、把聲音與震動接上、處理斷線提示
 import { RULES, ROOMS, dogById, VERSION } from './data.js'
 import { lastRoom, normalizeCode } from './ui/deps.js'
-import { h, btn, store, still, toast, sheet, closeSheet, dropSheet, sheetFrame, hasSheet, text, cls } from './ui/dom.js'
+import { h, btn, store, still, toast, sheet, closeSheet, dropSheet, markScreen, sheetFrame, hasSheet, text, cls } from './ui/dom.js'
 import { sfx, barkSound, music, unlock, volume } from './ui/sfx.js'
 import { mic } from './ui/mic.js'
 import { HostSession, GuestSession } from './ui/session.js'
@@ -22,7 +22,7 @@ const root = document.getElementById('app')
 const app = {
   session: null, screen: null, key: '', t: 0, voices: {}, shakeK: 0, set: { sfx: true, music: true, shake: true, ...store.get('set', {}) },
 
-  show(key, make) { if (this.key === key) return; this.screen && this.screen.destroy && this.screen.destroy(); dropSheet(); this.key = key; this.screen = make(); this.root2.replaceChildren(this.screen.el); this.root2.scrollTop = 0 },
+  show(key, make) { if (this.key === key) return; this.screen && this.screen.destroy && this.screen.destroy(); dropSheet(); markScreen(); this.key = key; this.screen = make(); this.root2.replaceChildren(this.screen.el); this.root2.scrollTop = 0 },
   home(msg, title) { closeSheet(); this.drop(); this.show('home' + Math.random(), () => new Home(this)); music('lobby'); if (msg) sheet(title || '回到首頁了', h('div', { class: 'msg' }, h('p', null, msg), btn('知道了', closeSheet, { cls: 'big yellow', t: 'ok' }))) },
   drop() { if (this.session) { const s = this.session; this.session = null; s.on({}); s.close() } mic.disable(); this.net(null); wake(false) },
 
@@ -118,7 +118,7 @@ if (params.get('test') === '1') window.__test = { app, mic, get session() { retu
 
 const code = normalizeCode(params.get('room') || ''), prev = lastRoom()
 app.home()
-if (prev && prev.code && (!code || prev.code === code)) { toast('正在回到剛剛的房間……', 6000); app.joinGame(prev.code, prev.name).then(e => { if (e && code) nameSheet(app, 'join', code); else if (e) toast('剛剛的房間已經結束了') }) }
+if (prev && prev.code && (!code || prev.code === code)) { toast('正在回到剛剛的房間……', 6000); app.joinGame(prev.code, prev.name).then(e => { if (!e) toast('回到房間了', 1200); if (e && code) nameSheet(app, 'join', code); else if (e) toast('剛剛的房間已經結束了') }) }
 else if (code) nameSheet(app, 'join', code)
 else if (params.get('room')) toast('邀請連結的房號不對，請朋友再傳一次', 4000)
 requestAnimationFrame(frame); void RULES; void ROOMS; void dogById; void hasSheet

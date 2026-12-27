@@ -81,6 +81,58 @@ export function decoder(maxChars = 4e6) {
   };
 }
 
+// ---- 只送有變的地方：遊戲畫面每秒送十幾次，但大部分內容沒變 ----
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), box = v => v !== null && typeof v === 'object';
+/** a → b 的差異；完全一樣回傳 null。{s:{鍵:新值}, d:{鍵:更深的差異}, x:[刪掉的鍵], n:陣列新長度}。a、b 必須是同類（同為物件或同為陣列） */
+export function diff(a, b) {
+  const out = {}; let any = false; const put = (t, k, v) => { (out[t] ||= {})[k] = v; any = true; };
+  for (const k of Object.keys(b)) {
+    const y = b[k];
+    if (!own(a, k)) { put('s', k, y); continue; }
+    const x = a[k];
+    if (box(x) && box(y) && Array.isArray(x) === Array.isArray(y)) { const d = diff(x, y); if (d) put('d', k, d); }
+    else if (x !== y) put('s', k, y);
+  }
+  if (Array.isArray(b)) { if (a.length !== b.length) { out.n = b.length; any = true; } }
+  else { const x = Object.keys(a).filter(k => !own(b, k)); if (x.length) { out.x = x; any = true; } }
+  return any ? out : null;
+}
+/** 把差異套到 a 上（直接改 a）。a 是接收端自己留的底稿，不會交給畫面。 */
+export function patch(a, p) {
+  if (!box(p)) return a;
+  if (Array.isArray(a) && Number.isInteger(p.n) && p.n >= 0 && p.n < 1e5) a.length = p.n;
+  for (const k of Array.isArray(p.x) ? p.x : []) delete a[k];
+  for (const k of Object.keys(p.s || {})) if (k !== '__proto__') a[k] = p.s[k];
+  for (const k of Object.keys(p.d || {})) if (own(a, k) && box(a[k])) patch(a[k], p.d[k]);
+  return a;
+}
+const copy = o => JSON.parse(JSON.stringify(o));
+/** 送出端：同一種訊息（看 d.k）第一次送全文，之後送差異。用在保證順序、不漏的通道上。 */
+export function packer() {
+  const base = new Map();
+  return {
+    pack(d) {
+      if (!box(d) || typeof d.k !== 'string') return { k: 'm', d };
+      const now = copy(d), old = base.get(d.k), full = { k: 'm', d: now, b: 1 };
+      if (!old && base.size >= 8) return { k: 'm', d };
+      base.set(d.k, now);
+      if (!old) return full;
+      const z = { k: 'z', t: d.k, p: diff(old, now) || {} };
+      return JSON.stringify(z).length < JSON.stringify(full).length * 0.7 ? z : full;
+    },
+    /** 送失敗就忘掉底稿，下次重送全文 */
+    reset() { base.clear(); },
+  };
+}
+/** 接收端：回傳還原後的訊息；底稿不在就回傳 undefined */
+export function unpacker() {
+  const base = new Map();
+  return m => {
+    if (m.k === 'm') { if (m.b && box(m.d) && typeof m.d.k === 'string' && (base.has(m.d.k) || base.size < 8)) base.set(m.d.k, copy(m.d)); return m.d; }
+    const old = base.get(m.t); return old ? copy(patch(old, m.p)) : undefined;
+  };
+}
+
 // ---- 座位表：token 對到 pid，斷線回來坐回原位 ----
 export class Seats {
   constructor(max) { this.max = max; this.list = []; this.next = 1; this.locked = false; }
