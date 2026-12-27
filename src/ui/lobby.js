@@ -79,7 +79,8 @@ export class Lobby {
       p.mic ? h('span', { class: 'pl-mic', title: '麥克風開著' }, icon('mic')) : null,
       p.bot && s.host ? h('button', { type: 'button', class: 'x', 'aria-label': `移除${p.name}`, 'data-t': 'rmbot', onclick: () => { sfx('drop'); s.removeBot(p.id) } }, '移除') : null)),
     canBot ? h('button', { type: 'button', class: 'pl add', 'data-t': 'addbot', onclick: () => { sfx('grab'); s.addBot() } }, '補一個電腦玩家') : null)
-    for (const [k, b] of this.modeB) { cls(b, 'on', L.mode === k); b.setAttribute('aria-pressed', String(L.mode === k)) }
+    const N = Math.min(3, Math.max(0, L.players.length - 3)), MIN = { quick: [5, 7, 9, 11], full: [7, 9, 11, 13] }   // 人越多局數越多
+    for (const [k, b] of this.modeB) { text(b.lastChild, `約 ${MIN[k][N]} 分鐘`); cls(b, 'on', L.mode === k); b.setAttribute('aria-pressed', String(L.mode === k)) }
     for (const [k, b] of this.sitB) { const on = !!L.together === k; cls(b, 'on', on); cls(b, 'fixed', !s.host); b.setAttribute('aria-pressed', String(on)) }
     text(this.sitT, L.together ? '偷咬東西時手機不會出聲，只會震動' : '每支手機都會播出所有聲音')
     const lb = this.startB.querySelector('.lb')

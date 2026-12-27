@@ -92,7 +92,7 @@ export class Truth extends Shell {
       label(ctx, `${A.n}沒做`, p1[0], p1[1] + s * 0.57, fs); label(ctx, `是${C.n}`, p2[0], p2[1] + s * 0.57, fs, { bg: RED })
     } else {
       const s = Math.min(reg.w * 0.86, (reg.h - chips) * 0.74), cone = k > 0.6; spot[it.culprit] = [rc, y]
-      this.face(ctx, v, it.culprit, rc, y, s * (cone && k < 0.9 ? 1 + Math.sin((k - 0.6) * 10) * 0.08 : 1), { t, mood: 'sad', cone: cone || undefined, tail: 0 }); if (cone && k < 1.1) fatText(ctx, '啵！', rc + s * 0.42, y - s * 0.42, s * 0.2, { fill: PAPER, wobble: 1 }); label(ctx, `就是${C.n}`, rc, y + s * 0.585, fs, { bg: RED })
+      this.face(ctx, v, it.culprit, rc, y, s * (cone && k < 0.9 ? 1 + Math.sin((k - 0.6) * 10) * 0.08 : 1), { t, mood: 'sad', cone: cone || undefined, tail: 0 }); if (cone && k < 1.1) fatText(ctx, '啵！', rc - s * 0.42, y - s * 0.42, s * 0.2, { fill: PAPER, wobble: 1 }); label(ctx, `就是${C.n}`, rc, y + s * 0.585, fs, { bg: RED })
       const own = v.players.find(p => p.id === v.ownerId), bs = Math.min(60, reg.h * 0.2), bx = reg.x + reg.w - bs * 0.75, by = reg.y + bs * 0.7; badge(ctx, own.dog, bx, by, bs, '#bfe0ff'); tie(ctx, bx, by + bs * 0.42, bs * 0.36)
       for (let q2 = 0; q2 < RULES.points[it.level - 1]; q2++) { const a2 = clamp((k - 0.8 - q2 * 0.14) * 2); if (a2 > 0 && a2 < 1) drawTreat(ctx, lerp(rc, bx, a2), lerp(y + s * 0.2, by, a2) - Math.sin(a2 * Math.PI) * 50, 15, a2 * 6); if (a2 >= 1) this.once(`t${i}${q2}`, () => sfx('treat')) }
     }
@@ -116,6 +116,7 @@ export class Truth extends Shell {
     const ox = tall ? w / 2 : w * 0.27, oy = tall ? H * 0.18 : H * 0.47; objectIn(ctx, it.objId, it.level, ox, oy, (tall ? w * 0.6 : w * 0.34) * back(e * 5), { t, fit: tall ? H * 0.235 : H * 0.5 }); label(ctx, o.name, ox, oy + (tall ? H * 0.137 : H * 0.34), Math.min(28, big * 0.6))
     this.face(ctx, v, 'cat', tall ? w / 2 : w * 0.7, tall ? H * 0.68 : H * 0.54, s * (0.9 + 0.1 * back(e * 4)), { t })
     if (e > 0.7) { this.once('s' + i, () => { sfx('stamp'); sfx('meow'); this.app.shake(8) }); stamp(ctx, '真的是貓', tall ? w * 0.5 : w * 0.7, tall ? H * 0.455 : H * 0.17, Math.min(big * 1.05, 64), '#2f7d63', easeOut((e - 0.7) * 6), -0.08) }
+    const bel = it.believed || []; if (bel.length && e > 1) { this.once('b' + i, () => sfx('treat')); label(ctx, `主人信了${bel.map(id => this.who(v, id).n).join('、')} +${RULES.believed?.true ?? 1}`, tall ? w / 2 : w * 0.27, tall ? H * 0.375 : H * 0.92, clamp(w * 0.04, 14, 22), { bg: '#7a5a00' }) }
   }
   bubble(ctx, s, x, y, f, px, k, w) {
     ctx.save(); ctx.font = `900 ${f}px "PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",sans-serif`; let bw = ctx.measureText(s).width + f * 1.2; if (bw > w * 0.94) { f *= w * 0.94 / bw; bw = w * 0.94; ctx.font = ctx.font.replace(/[\d.]+px/, f + 'px') } const bh = f * 1.8, X = clamp(x, bw / 2 + 8, w - bw / 2 - 8)
@@ -143,7 +144,7 @@ export class Truth extends Shell {
       const A = { cx: w * (tall ? 0.32 : 0.27), cy: H * (tall ? 0.75 : 0.63), f: s }, B = { cx: w * (tall ? 0.68 : 0.73), cy: H * (tall ? 0.43 : 0.6), f: s }
       if (S.k === 'mutual') { this.accuse(ctx, v, b, a, B, A, t, arm - 0.4, { target: false, mood: m2, bark: Math.abs(Math.sin(t * 9)) * 0.5 }); this.accuse(ctx, v, a, b, A, B, t, arm, { target: false, mood: m1, bark: Math.abs(Math.sin(t * 9 + 1.5)) * 0.5 }) }
       else { this.accuse(ctx, v, a, b, A, B, t, arm, { mood: m1, bmood: m2 }); if (S.k === 'liar' && e > 1.1) { this.once('lie', () => { sfx('stamp'); this.app.shake(14) }); stamp(ctx, '真兇', A.cx - s * 0.2, A.cy - s * 0.36, s * 0.2, '#d62f2f', easeOut((e - 1.1) * 6), -0.16) } }
-      objectIn(ctx, S.objId, 3, tall ? w * 0.79 : cx, tall ? H * 0.83 : H * 0.86, Math.min(w * 0.3, H * 0.2), { t }); label(ctx, `為了${obj.name}`, tall ? w * 0.79 : cx, tall ? H * 0.905 : H * 0.965, clamp(w * 0.04, 13, 20), { bg: INK }); return
+      objectIn(ctx, S.objId, 3, tall ? w * 0.79 : cx, tall ? H * 0.77 : H * 0.86, Math.min(w * 0.3, H * 0.2), { t }); label(ctx, `為了${obj.name}`, tall ? w * 0.79 : cx, tall ? H * 0.85 : H * 0.965, clamp(w * 0.04, 13, 20), { bg: INK }); return
     }
     label(ctx, `為了${obj.name}`, cx, H * (tall ? 0.735 : 0.94), clamp(w * 0.042, 14, 20), { bg: INK })
   }

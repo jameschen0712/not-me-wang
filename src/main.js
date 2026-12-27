@@ -99,7 +99,7 @@ const app = {
     const micB = btn(mic.status === 'on' ? '關掉麥克風' : '打開麥克風', () => { mic.toggle(); closeSheet() }, { cls: 'white', icon: 'mic', t: 'set-mic' })
     sheet('設定', h('div', { class: 'setl' }, row('mute', '我的手機不出聲', '麥克風照常能用'), row('sfx', '音效和狗叫'), row('music', '背景音樂'), row('shake', '畫面震動'), this.session ? micB : null, this.session ? btn('離開房間', () => this.leaveAsk(), { cls: 'ghost', t: 'set-leave' }) : null, h('small', { class: 'ver' }, `版本 ${VERSION}・${BUILD}`)))
   },
-  leaveAsk() { const s = this.session, solo = s && s.lobby && s.lobby.solo; if (solo && !s.view) return this.home(); sheet(s && s.host && !solo ? '離開的話，房間會關掉' : '要離開嗎？', h('div', { class: 'msg' }, h('p', null, s && s.host && !solo ? '大家會一起回到首頁。' : solo ? '這場試玩不會保留。' : '你的狗會交給電腦繼續玩。'), btn('離開', () => this.home(), { cls: 'big red', t: 'leave-yes' }), btn('留下來', closeSheet, { cls: 'white', t: 'leave-no' })), { keep: true }) },
+  leaveAsk() { const s = this.session, solo = s && s.lobby && s.lobby.solo; if (solo && !s.view) return this.home(); const over = s && (!s.view || s.view.phase === 'final'); markScreen(); sheet(s && s.host && !solo ? '離開的話，房間會關掉' : '要離開嗎？', h('div', { class: 'msg' }, h('p', null, s && s.host && !solo ? '大家會一起回到首頁。' : solo ? '這場試玩不會保留。' : over ? '之後想玩，再點一次邀請連結。' : '你的狗會交給電腦繼續玩。'), btn('離開', () => this.home(), { cls: 'big red', t: 'leave-yes', guard: true }), btn('留下來', closeSheet, { cls: 'white', t: 'leave-no' })), { keep: true }) },
 
   // ── 連線狀況 ──
   net(msg) { cls(this.bar, 'on', !!msg); if (msg) text(this.bar, msg) },

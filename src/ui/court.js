@@ -156,7 +156,7 @@ export class Court extends Shell {
       css(this.askBar, 'transform', `scaleX(${(react ? aLeft / (a.total || RULES.askReact) : 0).toFixed(3)})`) }
 
     // 指認牆
-    const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g; this.place(w, H); this.wall.paint(ctx, w, H, t, String(this.rows))
+    const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g; this.cvW = w; this.place(w, H); this.wall.paint(ctx, w, H, t, String(this.rows))
     // 伸腳互指：全部一起。會經過第三隻狗的手先畫在大家後面，才不會蓋住臉
     const rk = (t - this.revealAt) * 3.4, arms = []
     if (reveal) c.dogs.forEach(d => { if (!d.point) return; const L = c.dogs.filter(q => q.point === d.point); arms.push(this.arm(d.id, d.point, back(rk), P, (L.indexOf(d) - (L.length - 1) / 2) * 0.34)) })
@@ -219,7 +219,7 @@ export class Court extends Shell {
     ctx.save(); if (off) ctx.globalAlpha = 0.5
     drawDogFace(ctx, p.dog, s.cx + dx, s.cy + hop, s.f, { t: t + s.x, mood, bark, crumbs: d.crumbs, cone: d.cone, tail: m.a, tailAmp: clamp(m.wild * 1.1, 0.12, 1), hide: this.hands[s.id], look: tgt ? { x: clamp((tgt.cx - s.cx) / 120, -1, 1), y: clamp((tgt.cy - s.cy) / 120, -1, 1) } : mood === 'away' ? { x: 1, y: -0.3 } : { x: 0, y: 0.1 } })
     ctx.restore(); text(s.st, off ? '斷線了' : '想好了'); cls(s.st, 'off', off); cls(s.st, 'on', off || (react && (d.pointed || (me && this.my))))
-    if (bark > 0.05) { const u = this.app.voiceOf(s.id); fatText(ctx, u.pitch > 0.6 ? '嗚～' : u.pitch < 0.4 ? '吼！' : '汪！', s.cx + s.f * 0.4, s.cy - s.f * 0.36, clamp(s.f * (0.12 + u.loud * 0.1), 16, 40), { wobble: 1, fill: '#fff8ea' }) }
+    if (bark > 0.05) { const u = this.app.voiceOf(s.id); fatText(ctx, u.pitch > 0.6 ? '嗚～' : u.pitch < 0.4 ? '吼！' : '汪！', clamp(s.cx + s.f * 0.4, 0, (this.cvW || 9999) - clamp(s.f * (0.12 + u.loud * 0.1), 16, 40) * 1.5), s.cy - s.f * 0.36, clamp(s.f * (0.12 + u.loud * 0.1), 16, 40), { wobble: 1, fill: '#fff8ea' }) }
     // 每次問話尾巴晃多大
   }
   // 晃動紀錄卡（只有主人有）：貼著自己的名牌，一題一格，寫「穩／晃／猛」，不必靠顏色分辨

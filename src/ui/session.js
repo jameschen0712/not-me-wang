@@ -131,6 +131,7 @@ export class HostSession extends Base {
   }
   again() {
     const v = this.view, rows = v && v.score && v.score.rows
+    while (this.lobby.players.filter(p => p.bot || p.on).length < RULES.minPlayers) this.addBot(true)   // 有人先走、不夠人：補電腦，不要按了沒反應
     const lastId = rows && [...rows].sort((a, b) => a.after - b.after)[0]?.id
     this.start(lastId)
   }

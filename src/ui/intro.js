@@ -19,7 +19,7 @@ export class Intro extends Shell {
     const a = back(k * 2.2); ctx.save(); ctx.translate(w / 2, H * (wide ? 0.12 : 0.14)); ctx.scale(a, a); ctx.rotate(-0.03)
     fatText(ctx, own ? '這局你是主人' : '這局你是狗', 0, 0, wide ? Math.min(110, H * 0.15) : Math.min(62, w * 0.145), { fill: own ? '#bfe0ff' : '#ffcf24', drop: own ? '#2f74d0' : '#e23b3b', wobble: 0.8, maxW: w * 0.88 }); ctx.restore()
     if (k > 0.7) { const q = clamp((k - 0.7) * 4), fs = wide ? Math.min(34, H * 0.045) : Math.min(22, w * 0.05); ctx.globalAlpha = q
-      const lines = own ? ['你先去上班，回家再抓兇手'] : [`主人 ${boss.name} 一出門就開咬`, me.cone ? '戴羞恥圈：這局尾巴不會洩漏祕密' : null].filter(Boolean)
+      const lines = own ? ['你先去上班，回家再抓兇手'] : [`主人 ${boss.name} 一出門就開咬`, me.cone ? '上一局被抓到，戴圈丟臉一局' : null].filter(Boolean)
       lines.forEach((l, i) => label(ctx, l, w / 2, H * 0.9 - (lines.length - 1 - i) * fs * 1.9, fs, { bg: i ? '#e23b3b' : '#2a2025' })); ctx.globalAlpha = 1 }
   }
 }

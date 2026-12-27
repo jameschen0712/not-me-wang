@@ -203,6 +203,16 @@ const store = {
   set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* 無痕模式：不能重新整理後回來，其他照常 */ } },
   del(k) { try { sessionStorage.removeItem(k); } catch { /* 同上 */ } },
 };
+// 分頁關掉再點同一個連結：憑證另外留一份在 localStorage，才回得到原本的位子。
+// 旁邊記著「還活著」的時間：同一個瀏覽器開兩個分頁各坐各的，不會互相頂掉；原本那頁關了或被手機凍住才接手。
+const SEAT = 'nmw:seat:', FREE = 5000;
+const seat = {
+  read(code) { try { const s = JSON.parse(localStorage.getItem(SEAT + code)); return s && Date.now() - s.at > FREE && Date.now() - s.at < 6 * 3600e3 || s && s.at === 0 ? s.token : null; } catch { return null; } },
+  write(code, token, at) { try { localStorage.setItem(SEAT + code, JSON.stringify({ token, at })); } catch { /* 無痕模式 */ } },
+  mine(code, token) { try { const s = JSON.parse(localStorage.getItem(SEAT + code)); return !s || s.token === token; } catch { return true; } },
+  del(code) { try { localStorage.removeItem(SEAT + code); } catch { /* 同上 */ } },
+  sweep() { try { for (const k of Object.keys(localStorage)) if (k.startsWith(SEAT)) { const s = JSON.parse(localStorage.getItem(k)); if (s && s.at && Date.now() - s.at > 6 * 3600e3) localStorage.removeItem(k); } } catch { /* 同上 */ } },
+};
 const LAST = 'nmw:last';
 /** 這個分頁剛剛在哪個房間（重新整理後可以直接回去）。沒有就回傳 null。 */
 export function lastRoom() { try { return JSON.parse(store.get(LAST)); } catch { return null; } }
@@ -243,7 +253,7 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
   if (!code) throw new NetError('notfound', 'format');
   if (globalThis.navigator?.onLine === false) throw new NetError('network', 'offline');
   const key = 'nmw:token:' + code, page = makeToken();
-  const hello = { name: cleanName(name), token: token || store.get(key) || makeToken(), page, z: 1, pv: PROTO, b: BUILD };
+  const hello = { name: cleanName(name), token: token || store.get(key) || seat.read(code) || makeToken(), page, z: 1, pv: PROTO, b: BUILD };
 
   let cur;
   try { cur = await connectOnce(code, hello, OPEN_TIMEOUT); }
@@ -253,7 +263,9 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
     cur = await connectOnce(code, hello, OPEN_TIMEOUT); // 網路抖一下，再試一次
   }
   hello.token = cur.token;
-  store.set(key, cur.token);
+  store.set(key, cur.token); seat.sweep();
+  const claim = () => { if (state !== 'lost' && seat.mine(code, cur.token)) seat.write(code, cur.token, Date.now()); };
+  const release = () => { if (state !== 'lost' && seat.mine(code, cur.token)) seat.write(code, cur.token, 0); };
   store.set(LAST, JSON.stringify({ code, name: hello.name }));
 
   let state = 'open', seen = Date.now(), lastTick = Date.now(), nudge = null;
@@ -263,7 +275,7 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
     if (state === 'lost') return;
     clearInterval(beat);
     document.removeEventListener('visibilitychange', onVis);
-    window.removeEventListener('online', onVis);
+    window.removeEventListener('online', onVis); window.removeEventListener('pagehide', release);
     const dead = cur; setTimeout(() => { dead.link.close(); dead.peer.destroy(); }, 400);
     store.del(LAST);
     if (why === 'left') state = 'lost'; else set('lost', why);
@@ -313,20 +325,20 @@ export async function joinRoom(rawCode, { name, token, onMsg, onState } = {}) {
   const beat = setInterval(() => {
     const now = Date.now();
     if (now - lastTick > FROZEN) seen = Math.max(seen, now - SILENT + 1800); // 剛從背景回來，給 1.8 秒看看通道還活著嗎
-    lastTick = now;
+    lastTick = now; claim();
     cur.link.send({ k: 'p' });
     if (state === 'open' && now - seen > SILENT) retry();
   }, BEAT);
   const onVis = () => { if (document.visibilityState !== 'hidden') { cur.link.send({ k: 'p' }); nudge?.(); } };
   document.addEventListener('visibilitychange', onVis);
-  window.addEventListener('online', onVis);
+  window.addEventListener('online', onVis); window.addEventListener('pagehide', release);
 
   const odd = !!cur.build && cur.build !== BUILD;
-  adopt(cur);
+  adopt(cur); if (!seat.mine(code, cur.token)) { /* 另一個分頁還坐著，不搶它的紀錄 */ } else claim();
   return {
     pid: cur.pid, code, odd, // odd：房主的網頁和我的不是同一版
     get state() { return state; },
     send(msg) { return state === 'open' && cur.link.send({ k: 'm', d: msg }); },
-    close() { if (state === 'lost') return; cur.link.send({ k: 'bye' }); store.del(key); finish('left'); },
+    close() { if (state === 'lost') return; cur.link.send({ k: 'bye' }); store.del(key); if (seat.mine(code, cur.token)) seat.del(code); finish('left'); },
   };
 }

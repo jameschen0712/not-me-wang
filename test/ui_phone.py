@@ -28,7 +28,7 @@ with Rig() as R:
     # 3. 返回鍵先問，不會直接離開
     h.evaluate('history.back()'); T(h, 'leave-no').wait_for(timeout=3000); ok(h.evaluate('!!__test.session'), '按返回還在房間'); T(h, 'leave-no').click(); h.evaluate('history.back()'); T(h, 'leave-no').wait_for(timeout=3000); T(h, 'leave-no').click(); print('螢幕常亮', h.evaluate('__test.awake()'))
     # 4. 畫面一直出錯：重開一次；再壞就給說明；下一階段自己接回來
-    T(h, 'start').click(); until(h, 'v.phase!=="leave"', 30000); n0 = len(R.errors)
+    h.wait_for_timeout(950); T(h, 'start').click(); until(h, 'v.phase!=="leave"', 30000); n0 = len(R.errors)
     g.evaluate('() => { __test.app.screen.frame = () => { throw new Error("測試：畫面壞掉") } }'); g.wait_for_timeout(2500); ok(g.locator('.oops').count() == 0 and g.locator('.play').count() == 1, '壞一次會自己重開')
     g.evaluate('''() => { const a = __test.app; a._show = a.show; a.show = function (k, m) { if (this.key === k) return; this._show(k, () => { const s = m(); s.frame = () => { throw new Error("測試：一直壞") }; return s }) }; a.screen.frame = () => { throw new Error("測試：一直壞") } }'''); g.wait_for_timeout(4000); shot(g, 'ph-oops'); ok(g.locator('.oops').count() == 1, '一直壞就給說明')
     g.evaluate('() => { __test.app.show = __test.app._show }'); ph = view(g, 'v.phase + v.round'); h.evaluate('__test.speed(8)'); g.wait_for_function('p => __test.view && __test.view.phase + __test.view.round !== p', arg=ph, timeout=60000); g.wait_for_timeout(500); ok(g.locator('.oops').count() == 0, '下一階段自己接回來')

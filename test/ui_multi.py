@@ -68,7 +68,7 @@ with Rig() as R:
     pid = view(P[1], 'v.me.id'); P[1].reload(); until(P[1], 'true', 20000); assert view(P[1], 'v.me.id') == pid; print('重新整理後回到原位 OK'); P[1].wait_for_timeout(300); shot(P[1], f'm-{mode}-back')
     # 有人離開、房主離開
     until(P[2], "v.phase!=='leave'"); P[2].wait_for_timeout(500); host.evaluate('__test.speed(0.3)')   # 換階段會收抽屜，等進了下一階段再開
-    T(P[2], 'gear').click(); P[2].wait_for_timeout(200); shot(P[2], f'm-{mode}-settings'); T(P[2], 'set-leave').click(); T(P[2], 'leave-yes').click(); T(P[2], 'host').wait_for(); host.wait_for_timeout(600)
-    T(host, 'gear').click(); T(host, 'set-leave').click(); host.wait_for_timeout(200); shot(host, f'm-{mode}-hostleave'); T(host, 'leave-yes').click(); T(P[3], 'ok').wait_for(timeout=15000); shot(P[3], f'm-{mode}-closed'); print('房主離開有提示 OK')
+    T(P[2], 'gear').click(); P[2].wait_for_timeout(200); shot(P[2], f'm-{mode}-settings'); T(P[2], 'set-leave').click(); P[2].wait_for_timeout(950); T(P[2], 'leave-yes').click(); T(P[2], 'host').wait_for(); host.wait_for_timeout(600)
+    T(host, 'gear').click(); T(host, 'set-leave').click(); host.wait_for_timeout(950); shot(host, f'm-{mode}-hostleave'); T(host, 'leave-yes').click(); T(P[3], 'ok').wait_for(timeout=15000); shot(P[3], f'm-{mode}-closed'); print('房主離開有提示 OK')
     q = R.page('phone', url=BASE + '&room=ACDF'.replace('A', '4'), name='路人'); T(q, 'go').click(); q.wait_for_selector('.err:not(:empty)', timeout=30000); shot(q, f'm-{mode}-notfound'); print('找不到房間：', q.locator('.err').inner_text())
     print('錯誤：', R.errors[:20]); sys.exit(1 if R.errors else 0)
