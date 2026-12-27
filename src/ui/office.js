@@ -19,7 +19,7 @@ export class Office extends Shell {
   peek(i) { const o = this.v && this.v.office; if (!o || this.v.phase !== 'mischief' || o.cam) return; if (!o.looks) { sfx('deny'); this.note = { m: '偷看用完了，用喊的！', at: this.app.t }; return } sfx('camwarn'); this.snapAt = this.app.t; this.s.send({ t: 'cam', room: i }) }
   event(e, app) {
     if (e.e === 'noise') { this.kick[e.room] = app.t; sfx('notify'); app.buzz(30) } else if (e.e === 'camOn') sfx('camon')
-    else if (e.e === 'shoutHeard') { const p = this.v.players.find(q => q.id === e.id); sfx('shoutHeard'); app.shake(8); this.caught = { m: `${dogById[p.dog].name}的嘴巴沒停！`, at: app.t }; if (!this.seen.includes(e.id)) { this.seen.push(e.id); const cv = canvas('mouth-cv'); cv._d = p.dog; this.mouths.append(h('span', null, cv, '嘴巴沒停')) } }
+    else if (e.e === 'shoutHeard') { const p = this.s.view.players.find(q => q.id === e.id); if (!p) return; sfx('shoutHeard'); app.shake(8); this.caught = { m: `${dogById[p.dog].name}的嘴巴沒停！`, at: app.t }; if (!this.seen.includes(e.id)) { this.seen.push(e.id); const cv = canvas('mouth-cv'); cv._d = p.dog; this.mouths.append(h('span', null, cv, '嘴巴沒停')) } }
     else if (e.e === 'shout') this.quiet = app.t
     else if (e.e === 'phase' && e.phase === 'keys') sfx('keys')
   }
