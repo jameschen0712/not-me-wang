@@ -20,7 +20,7 @@ export class Score extends Shell {
     rows.forEach((r, i) => { const p = P(r.id), y = top + rh * i, a = clamp((k - i * 0.12) * 4), own = r.id === v.ownerId; ctx.save(); ctx.globalAlpha = a; ctx.translate((1 - a) * -40, 0)
       ctx.fillStyle = '#2a2025'; ctx.fillRect(x0, y + 5, W, rh - 9); ctx.fillStyle = r.id === v.me.id ? '#ffe27a' : '#fff8ea'; ctx.fillRect(x0 + 3, y + 8, W - 6, rh - 15); const s = rh * 0.86; head(ctx, p.dog, x0 + s * 0.6, y + rh * 0.46, s, r.gain > 0 ? 'smug' : 'sad')
       ctx.fillStyle = '#2a2025'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; const nx = x0 + s * 1.16, fs = Math.min(21, rh * 0.28); ctx.font = `900 ${fs}px ${FONT}`; ctx.fillText(p.name, nx, y + rh * 0.36, W * 0.3); ctx.font = `700 ${Math.max(13, fs * 0.68)}px ${FONT}`; ctx.fillText(own ? '這局是主人' : this.s.lastTruth && this.s.lastTruth.results.some(q => q.id === r.id && q.caught) ? '被抓到，點心沒收' : dogById[p.dog].name, nx, y + rh * 0.66)
-      const sh = Math.min(r.gain, 6), ga = clamp((k - 0.7 - i * 0.12) * 2); for (let q = 0; q < sh; q++) drawTreat(ctx, x0 + W * 0.5 + q * Math.min(20, W * 0.035), y + rh * 0.5, 9 * back(clamp(ga * 2 - q * 0.15))); if (r.gain > 0 && ga > 0) this['g' + i] ||= (sfx('treat'), 1)
+      const sh = Math.min(r.gain, 6), ga = clamp((k - 0.7 - i * 0.12) * 2); for (let q = 0; q < sh; q++) drawTreat(ctx, x0 + W * 0.45 + q * Math.min(24, W * 0.046), y + rh * 0.5, 9 * back(clamp(ga * 2 - q * 0.15))); if (r.gain > 0 && ga > 0) this['g' + i] ||= (sfx('treat'), 1)
       ctx.textAlign = 'right'; ctx.font = `900 ${fs}px ${FONT}`; ctx.fillStyle = r.gain ? '#c4261f' : '#7b6f66'; ctx.fillText(r.gain ? `+${r.gain}` : '沒拿到', x0 + W - 74, y + rh * 0.5); ctx.fillStyle = '#2a2025'; ctx.font = `900 ${fs * 1.7}px ${FONT}`; ctx.fillText(String(Math.round(r.before + r.gain * ga)), x0 + W - 18, y + rh * 0.51); ctx.restore() })
   }
 }
@@ -28,7 +28,7 @@ export class Score extends Shell {
 export class Final extends Shell {
   constructor(app) {
     super(app, 'final'); const s = this.s = app.session; this.cv = canvas('full'); this.wall = new Layer((c, w, H) => heightWall(c, w, H, { num: false, floor: 0.8 })); this.box = h('div', { class: 'awards' }); this.podium = h('div', { class: 'pod' }, this.cv)
-    this.stage.append(h('div', { class: 'fin' }, this.podium, h('div', { class: 'fin-r' }, this.box, h('div', { class: 'fin-b' }, s.host ? btn('再來一場', () => s.again(), { cls: 'big yellow', t: 'again', sfx: 'start' }) : h('p', { class: 'wait' }, '房主按「再來一場」就會直接開始'), h('div', { class: 'row' }, btn('分享結果圖', () => this.share(), { cls: 'white', t: 'share' }), s.host ? btn('換狗、換玩法', () => s.toLobby(), { cls: 'white', t: 'tolobby' }) : btn('離開', () => app.leaveAsk(), { cls: 'white', t: 'leave' }))))))
+    this.stage.append(h('div', { class: 'fin' }, this.podium, h('div', { class: 'fin-r' }, this.box, h('div', { class: 'fin-b' }, s.host ? btn('再來一場', () => s.again(), { cls: 'big yellow', t: 'again', sfx: 'bell' }) : h('p', { class: 'wait' }, '房主按「再來一場」就會直接開始'), h('div', { class: 'row' }, btn('分享結果圖', () => this.share(), { cls: 'white', t: 'share' }), s.host ? btn('換狗、換玩法', () => s.toLobby(), { cls: 'white', t: 'tolobby' }) : btn('離開', () => app.leaveAsk(), { cls: 'white', t: 'leave' }))))))
   }
   frame(t) {
     const v = this.s.view, sc = v && v.score; if (!sc) return; this.t0 ??= t; const k = t - this.t0, P = id => v.players.find(p => p.id === id); this.time(null); if (k > 0.3) this['f'] ||= (sfx('win'), 1)
@@ -45,12 +45,12 @@ export class Final extends Shell {
   }
 }
 function podium(ctx, w, H, v, t, k, still) {
-  const rows = [...v.score.rows].sort((a, b) => b.after - a.after), n = rows.length, best = rows[0].after, base = H * 0.86, gap = 6, cw = Math.min((w - 16) / n, 170), x0 = (w - cw * n) / 2
+  const rows = [...v.score.rows].sort((a, b) => b.after - a.after), n = rows.length, best = rows[0].after, base = Math.min(H * 0.86, H - 54), gap = 6, cw = Math.min((w - 16) / n, 170), x0 = (w - cw * n) / 2
   // 冠軍在中間，其他往兩邊排
   const order = []; rows.forEach((r, i) => i % 2 ? order.push(r) : order.unshift(r)); order.forEach((r, i) => { const p = v.players.find(q => q.id === r.id), win = v.score.winnerIds.includes(r.id), rank = 1 + rows.filter(q => q.after > r.after).length, a = still ? 1 : back(clamp((k - 0.2 - (n - rank) * 0.18) * 2.2)), hh = (H * 0.1 + H * 0.24 * (best ? r.after / best : 0)) * a, x = x0 + cw * i, s = Math.min(cw * 1.02, H * 0.36) * (win ? 1.06 : 0.9)
     const hop = win && !still ? Math.abs(Math.sin(t * 5)) * 7 : 0; drawDogFace(ctx, p.dog, x + cw / 2, base - hh - s * 0.42 - hop, s, { t: t + i, mood: win ? 'smug' : rank === n ? 'sad' : 'innocent', bark: 0, tail: Math.sin(t * (win ? 11 : 3)) * (win ? 0.9 : 0.2), tailAmp: 0.22, look: { x: 0, y: 0 } })
     ctx.fillStyle = '#2a2025'; ctx.fillRect(x + gap / 2 - 3, base - hh - 3, cw - gap + 6, H - base + hh + 3); ctx.fillStyle = win ? '#ffcf24' : '#fff8ea'; ctx.fillRect(x + gap / 2, base - hh, cw - gap, H - base + hh); ctx.fillStyle = '#2a2025'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-    const f = Math.min(cw * 0.2, 24); ctx.font = `900 ${f}px ${FONT}`; ctx.fillText(p.name, x + cw / 2, base + (H - base) * 0.34, cw - 12); ctx.font = `800 ${f * 0.78}px ${FONT}`; ctx.fillText(`${r.after} 塊`, x + cw / 2, base + (H - base) * 0.72, cw - 10); if (hh > 26) { ctx.font = `900 ${Math.min(hh * 0.6, f * 1.8)}px ${FONT}`; ctx.fillText(String(rank), x + cw / 2, base - hh / 2 + 2) } })
+    const f = Math.min(cw * 0.2, 24, (H - base) * 0.42); ctx.font = `900 ${f}px ${FONT}`; ctx.fillText(p.name, x + cw / 2, base + (H - base) * 0.3, cw - 12); ctx.font = `800 ${f * 0.78}px ${FONT}`; ctx.fillText(`${r.after} 塊`, x + cw / 2, base + (H - base) * 0.72, cw - 10); if (hh > 26) { ctx.font = `900 ${Math.min(hh * 0.6, f * 1.8)}px ${FONT}`; ctx.fillText(String(rank), x + cw / 2, base - hh / 2 + 2) } })
 }
 export function drawShare(ctx, W, H, v) {
   heightWall(ctx, W, H, { num: false, floor: 0.985, wains: 0.44 }); fatText(ctx, '不是我汪', W / 2, 110, 124, { fill: '#ffcf24', drop: '#e23b3b', wobble: 1 }); ctx.save(); ctx.translate(40, 190); podium(ctx, W - 80, 560, v, 1.2, 9, true); ctx.restore()

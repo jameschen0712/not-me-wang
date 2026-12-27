@@ -18,7 +18,7 @@ export class Lobby {
     this.micB = btn('開麥克風', () => { mic.toggle() }, { cls: 'white micb', icon: 'mic', t: 'mic' })
     this.meter = h('i'); this.micT = h('p', { class: 'mic-t' })
     this.count = h('p', { class: 'count' }); this.list = h('div', { class: 'plist' })
-    this.startB = btn('開始', () => this.start(), { cls: 'big yellow', t: 'start', sfx: 'start' })
+    this.startB = btn('開始', () => this.start(), { cls: 'big yellow', t: 'start', sfx: 'bell' })
     this.modeB = [['full', '完整版', '拆家＋審問'], ['quick', '只玩審問', '比較短']].map(([k, a, b]) => {
       const x = h('button', { type: 'button', class: 'seg-b', 'data-t': 'mode-' + k, onclick: () => { sfx('tap'); host ? s.set('mode', k) : toast('只有房主可以改玩法') } }, h('b', null, a), h('small', null, b)); return [k, x]
     })
@@ -33,8 +33,8 @@ export class Lobby {
         h('section', { class: 'sec pick-dog' }, h('h2', null, '選你的狗'), h('div', { class: 'dogs' }, this.dogs.map(x => x.b)), this.trait,
           h('div', { class: 'mic-row' }, this.micB, h('div', { class: 'meter', 'aria-hidden': 'true' }, this.meter)), this.micT),
         h('section', { class: 'sec who' }, h('h2', null, this.count), this.list),
-        h('section', { class: 'sec how' }, h('h2', null, '玩法'), h('div', { class: 'seg' }, this.modeB.map(x => x[1])), this.solo ? null : this.tog)),
-      h('footer', { class: 'lob-foot' }, this.startB))
+        this.solo ? null : h('section', { class: 'sec how' }, this.tog)),
+      h('footer', { class: 'lob-foot' }, h('div', { class: 'seg', role: 'group', 'aria-label': '玩法' }, this.modeB.map(x => x[1])), this.startB))
     this.lobby(s.lobby)
   }
   link() { const u = new URL(location.href); const peer = u.searchParams.get('peer'); u.search = ''; u.hash = ''; u.searchParams.set('room', this.app.session.lobby.code); if (peer) u.searchParams.set('peer', peer); return u.toString() }

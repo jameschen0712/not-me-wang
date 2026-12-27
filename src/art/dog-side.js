@@ -28,7 +28,7 @@ export function drawDog(ctx, dogId, px, py, scale, o = {}) {
     legs(ctx, dogId, S, B, P, false);
     if (act === 'sit') layer(ctx, 'haunch' + dogId, -B.L * 0.7, -B.T * 1.3 - 10, B.L * 1.3 + 20, B.T * 1.3 + 18, c => haunch(c, dogId, S, B));
     neckAndHead(ctx, dogId, S, B, P, act, t, bark, o);
-    if (act === 'bite') debris(ctx, P, t);
+    if (act === 'bite') debris(ctx, P, t, chewColors(o.crumbColor));
   });
   ctx.restore();
 }
@@ -239,7 +239,7 @@ function neckAndHead(ctx, id, S, B, P, act, t, bark, o) {
   });
   if (open > 0.03) { shape(ctx, [[F.n[0] - 0.34, F.n[1] + 0.34, 1], [F.n[0] - 0.26, F.n[1] + 0.58, 1], [F.n[0] - 0.14, F.n[1] + 0.32, 1]], { fill: '#fffdf4', w: 0.08 }); }
   if (id === 'yuan') { const q = act === 'walk' ? Math.sin(t * 20) * 0.05 : 0; line(ctx, [[-0.12, -0.9], [-0.2, -1.18], [-0.02, -1.38], [0.2 + q, -1.28], [0.16 + q, -1.12]], 0.2, INK, 1, 0.4); }
-  sideFeatures(ctx, id, S, F, act, t, bark, open);
+  sideFeatures(ctx, id, S, F, act, t, bark, open, chewColors(o.crumbColor)[0]);
   sideEar(ctx, id, S, true, act, t, bark, cone);
   sideCrumbs(ctx, o.crumbs, F, S);
   if (cone) layer(ctx, 'sconeF', -1, -2, 2.8, 4.1, c => sideCone(c, W, false));
@@ -255,7 +255,7 @@ function sidePaint(c, id, S) {
   if (id === 'sugar') { blob(c, [[1.9, 0.26], [1.2, 0.14], [0.6, 0.12], [0.1, 0.24], [-0.1, 0.6], [0.2, 1], [1.8, 0.8]], S.mark); blob(c, [[-0.5, -0.66], [0.1, -0.78], [0, -0.62], [-0.5, -0.46]], '#6d6368'); }
   if (id === 'dou') blob(c, [[0.7, -0.3], [0.5, 0.2], [0.1, 0.8], [2, 0.8], [2, -0.2]], S.muzzle);
 }
-function sideFeatures(ctx, id, S, F, act, t, bark, open) {
+function sideFeatures(ctx, id, S, F, act, t, bark, open, chew) {
   const L = S.cool ? '#171013' : INK, r = F.r, bite = act === 'bite', sit = act === 'sit';
   const blinkT = (t * 0.3 + hash(id.length * 3 + id.charCodeAt(1))) % 1, blink = !bite && !bark && !sit && blinkT > 0.96;
   for (const far of [true, false]) {
@@ -281,8 +281,8 @@ function sideFeatures(ctx, id, S, F, act, t, bark, open) {
   shape(ctx, oval(nx, ny, 0.2 * q, 0.165 * q, 3, 0.06), { fill: S.nose, w: 0.07 }); dot(ctx, nx - 0.04, ny - 0.06, 0.05 * q, '#8d7f86');
   if (open <= 0.03 && !sit) { line(ctx, [[nx - 0.02, ny + 0.16], [nx - 0.12, ny + 0.36], [lerp(nx, mx, 0.5), Math.max(ny + 0.42, my + 0.02)], [mx, my + (id === 'yuan' ? 0.1 : 0.02)], [mx - 0.08, my + (id === 'yuan' ? 0.24 : -0.08)]], 0.125, L); if (S.blep) { shape(ctx, [[nx - 0.36, ny + 0.36], [nx - 0.4, ny + 0.62], [nx - 0.24, ny + 0.72], [nx - 0.12, ny + 0.56], [nx - 0.14, ny + 0.34]], { fill: '#f08a8c', w: 0.1 }); } }
   if (bite) { // 咬緊牙，嘴裡叼著碎料
-    shape(ctx, [[nx - 0.16, ny + 0.34], [nx + 0.2, ny + 0.22], [nx + 0.5, ny + 0.4], [nx + 0.42, ny + 0.74], [nx + 0.1, ny + 0.66]], { fill: '#fff3dc', w: 0.12 });
-    line(ctx, [[nx + 0.12, ny + 0.4], [nx + 0.34, ny + 0.5]], 0.07, '#b9a68f');
+    shape(ctx, [[nx - 0.16, ny + 0.34], [nx + 0.2, ny + 0.22], [nx + 0.5, ny + 0.4], [nx + 0.42, ny + 0.74], [nx + 0.1, ny + 0.66]], { fill: chew, w: 0.12 });
+    line(ctx, [[nx + 0.12, ny + 0.4], [nx + 0.34, ny + 0.5]], 0.07, 'rgba(60,40,40,.4)');
   }
 }
 function whistle(ctx, F, t, S) {
@@ -306,11 +306,14 @@ function sideCone(ctx, W, back) {
   line(ctx, [[-0.42, -0.1], [X - 0.36, -0.7]], 0.07, '#8ba6af'); line(ctx, [[-0.44, 0.9], [X - 0.34, 0.92]], 0.07, '#8ba6af');
   ctx.save(); ctx.translate(0.5, 0.98); ctx.rotate(0.3); for (const r of [0.6, -0.6]) { ctx.save(); ctx.rotate(r); shape(ctx, [[-0.3, -0.09, 1], [0.3, -0.1, 1], [0.32, 0.09, 1], [-0.28, 0.1, 1]], { fill: '#f3bd8a', w: 0.08, n: 2 }); ctx.restore(); } ctx.restore();
 }
-function debris(ctx, P, t) {
+// crumbColor：色碼、色碼陣列，或直接給物品 id（'sofa' 等）
+const CHEW = { sofa: ['#fffdf6', '#fffdf6', '#d9573f'], slipper: ['#4f9aa8', '#e9c48f', '#38798a'], cake: ['#c07f60', '#fff3dc', '#985a42'], plant: ['#6aa957', '#7b4a2a', '#4a8646'], paper: ['#fffdf6', '#fffdf6', '#e6ded6'], pillow: ['#fffdf6', '#f2b6c4', '#fffdf6'] };
+const chewColors = c => (Array.isArray(c) && c.length ? c : CHEW[c] || (c ? [c] : ['#fff3dc', '#fff3dc', '#e8b98a']));
+function debris(ctx, P, t, cols) {
   const x = P.head.x + 40, y = P.head.y + 22;
   for (let i = 0; i < 6; i++) {
     const p = (t * 1.7 + i / 6 + hash(i) * 0.2) % 1, s = i % 2 ? 1 : -0.6, dx = s * (8 + 36 * hash(i + 3)) * p, dy = -52 * (0.5 + hash(i + 9) * 0.6) * p + 74 * p * p, r = 2 + hash(i + 5) * 2.4;
-    ctx.save(); ctx.translate(x + dx, y + dy); ctx.rotate(t * 7 + i); shape(ctx, [[-r, -r * 0.7], [r, -r, 1], [r * 0.8, r], [-r * 0.8, r * 0.8, 1]], { fill: i % 3 ? '#fff3dc' : '#e8b98a', w: 2, n: 2 }); ctx.restore();
+    ctx.save(); ctx.translate(x + dx, y + dy); ctx.rotate(t * 7 + i); shape(ctx, [[-r, -r * 0.7], [r, -r, 1], [r * 0.8, r], [-r * 0.8, r * 0.8, 1]], { fill: cols[i % cols.length], w: 2, n: 2 }); ctx.restore();
   }
   for (const a of [-0.9, -0.3, 0.5]) { const r1 = 21 + Math.sin(t * 33 + a) * 3; line(ctx, [[x + Math.cos(a) * r1, y + Math.sin(a) * r1], [x + Math.cos(a) * (r1 + 8), y + Math.sin(a) * (r1 + 8)]], 3); }
 }

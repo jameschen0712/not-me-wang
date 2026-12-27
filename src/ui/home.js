@@ -14,7 +14,7 @@ export class Home {
     this.el = h('div', { class: 'home' }, this.cv,
       h('div', { class: 'home-b' },
         h('p', { class: 'tagline' }, '狗狗咬壞家裡，主人回來抓兇手。叫朋友用手機一起玩。'),
-        btn('開房間', () => this.name('host'), { cls: 'big yellow', t: 'host', sfx: 'start' }),
+        btn('開房間', () => this.name('host'), { cls: 'big yellow', t: 'host', sfx: 'bell' }),
         btn('加入房間', () => this.name('join'), { cls: 'big white', t: 'join' }),
         h('div', { class: 'home-s' },
           btn('自己先試玩', () => app.solo(), { cls: 'text', t: 'solo' }),
@@ -58,7 +58,7 @@ export function nameSheet(app, kind, code) {
     const e = kind === 'host' ? await app.hostGame(n) : await app.joinGame(c, n)
     go.disabled = false; form.classList.remove('busy'); st.textContent = ''
     if (e) { err.textContent = e; sfx('deny') }
-  }, { cls: 'big yellow', t: 'go', sfx: 'start' })
+  }, { cls: 'big yellow', t: 'go', sfx: 'bell' })
   const st = h('p', { class: 'busy-t', role: 'status' })
   const form = h('form', { class: 'nform', onsubmit: e => { e.preventDefault(); go.click() } },
     needCode ? [h('label', { for: 'cd' }, '房號'), cd] : null, h('label', { for: 'nm' }, '你的名字'), name, err, st, go)

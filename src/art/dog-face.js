@@ -34,7 +34,7 @@ export function drawDogFace(ctx, dogId, cx, cy, size, o = {}) {
     ctx.save(); ctx.translate(-8, 0);
     const pd = pointVec(o.pointDir);
     faceTail(ctx, dogId, S, t, cone ? 0 : tail, cone ? 0 : amp, cone);
-    bust(ctx, dogId, S, t, breathe, pd);
+    bust(ctx, dogId, S, t, breathe, pd, o.hide);
     const fs = S.fs * (cone ? (dogId === 'chili' ? 0.84 : 0.92) : 1);
     const hop = bark * 6;
     if (cone) coneBack(ctx, t);
@@ -94,10 +94,11 @@ export function curl(ctx, x, y, r, color, w = 2.4) {
 }
 
 // ───────── 胸口與前腳 ─────────
-function bust(ctx, id, S, t, br, pd) {
-  const armL = !!pd && pd.x < 0, armR = !!pd && pd.x >= 0;
+// hide：'left'|'right'|'both' 收起前腳（介面自己畫手、或把手搭在牌子上時用）
+function bust(ctx, id, S, t, br, pd, hide) {
+  const armL = (!!pd && pd.x < 0) || hide === 'left' || hide === 'both', armR = (!!pd && pd.x >= 0) || hide === 'right' || hide === 'both';
   ctx.save(); ctx.scale(1, 1 + br * 0.008);
-  layer(ctx, 'bust' + id + (armL ? 'L' : armR ? 'R' : ''), -76, 18, 152, 90, c => bustPaint(c, id, S, armL, armR));
+  layer(ctx, 'bust' + id + (armL ? 'L' : '') + (armR ? 'R' : ''), -76, 18, 152, 90, c => bustPaint(c, id, S, armL, armR));
   ctx.restore();
 }
 function bustPaint(ctx, id, S, armL, armR) {
@@ -150,13 +151,20 @@ export function paw(ctx, x, y, rx, ry, fill, W) {
 }
 // 伸出去指人的前腳：很長、很理直氣壯
 function pointingPaw(ctx, id, S, d, t) {
-  const s = d.x < 0 ? -1 : 1, sx = s * 24 * Math.max(0.75, S.body.bw), sy = 56, jab = Math.sin(t * 13) * 2.5;
-  const len = 66 + jab, ex = sx + d.x * len, ey = sy + d.y * len * (d.y > 0 ? 0.55 : 1);
-  const lw = id === 'chili' ? 6 : id === 'dou' ? 6 : 9.5, sock = id === 'sugar' || id === 'mochi' || id === 'awoo';
-  const nx = -d.y, ny = d.x, sag = 6 * s;
-  const mid = [(sx + ex) / 2 + nx * sag, (sy + ey) / 2 + ny * sag];
-  const col = sock ? S.mark : id === 'dou' ? S.muzzle : S.fur;
-  limb(ctx, [[sx - d.x * 6, sy - d.y * 6], mid, [ex, ey]], [lw * 1.3, lw, lw * 0.95], { fill: S.fur, w: 4.6, open: true, in: c => { if (sock) blob(c, oval(ex, ey, 27, 27), S.mark); } });
+  const s = d.x < 0 ? -1 : 1, sx = s * 24 * Math.max(0.75, S.body.bw), sy = 56, len = 66 + Math.sin(t * 13) * 2.5;
+  arm(ctx, id, S, sx, sy, sx + d.x * len, sy + d.y * len * (d.y > 0 ? 0.55 : 1));
+}
+const ARM = { chili: 6, dou: 6 };
+function arm(ctx, id, S, sx, sy, ex, ey) {
+  const L = Math.hypot(ex - sx, ey - sy) || 1, d = { x: (ex - sx) / L, y: (ey - sy) / L }, s = d.x < 0 ? -1 : 1;
+  const lw = ARM[id] || 9.5, sock = id === 'sugar' || id === 'mochi' || id === 'awoo';
+  const sag = Math.min(26, L * 0.09) * s, mid = [(sx + ex) / 2 - d.y * sag, (sy + ey) / 2 + d.x * sag];
+  const col = sock ? S.mark : id === 'dou' ? S.muzzle : S.fur, base = id === 'dou' ? S.muzzle : S.fur;
+  if (!pen.halo) dot(ctx, sx - d.x * 5, sy - d.y * 5, lw * 1.28, base); // 肩膀圓頭，接在身上不會有切口
+  limb(ctx, [[sx - d.x * 6, sy - d.y * 6], mid, [ex, ey]], [lw * 1.3, lw, lw * 0.95], { fill: base, w: 4.6, open: true, in: c => {
+    line(c, [[sx, sy + lw * 0.8], [mid[0], mid[1] + lw * 0.8], [ex, ey + lw * 0.8]], lw * 0.7, S.shade, 0.1, 1);
+    if (sock) blob(c, oval(ex, ey, 27, 27), S.mark); if (id === 'chili') blob(c, oval(mid[0], mid[1], 9, 7, 2, 0.15), S.mark);
+  } });
   if (id === 'dou') shape(ctx, cloud(lerp(mid[0], ex, 0.35), lerp(mid[1], ey, 0.35), 13, 12, 7, 3, 0.2), { raw: true, fill: S.fur, w: 3.6 });
   // 手掌：一根指頭伸出來
   ctx.save(); ctx.translate(ex, ey); ctx.rotate(Math.atan2(d.y, d.x)); if (d.x < 0) ctx.scale(1, -1);
@@ -166,7 +174,15 @@ function pointingPaw(ctx, id, S, d, t) {
   line(ctx, [[r * 0.2, r * 0.55], [r * 0.72, r * 0.6]], 2.6);
   ctx.restore();
   // 指出去的力道線
-  for (const g of [-0.32, 0, 0.32]) { const a = Math.atan2(d.y, d.x) + g, r1 = r * 2.7 + jab, r2 = r1 + 9; line(ctx, [[ex + Math.cos(a) * r1, ey + Math.sin(a) * r1], [ex + Math.cos(a) * r2, ey + Math.sin(a) * r2]], 3.6); }
+  for (const g of [-0.32, 0, 0.32]) { const a = Math.atan2(d.y, d.x) + g, r1 = r * 2.7, r2 = r1 + 9; line(ctx, [[ex + Math.cos(a) * r1, ey + Math.sin(a) * r1], [ex + Math.cos(a) * r2, ey + Math.sin(a) * r2]], 3.6); }
+}
+// 從 (x0,y0) 一路伸到指尖 (x1,y1) 的長手，跨格子指人用。faceSize 傳那隻狗 drawDogFace 的 size，粗細就會一致；k 0..1 伸出多少
+export function drawDogArm(ctx, dogId, x0, y0, x1, y1, faceSize, k = 1) {
+  if (!SPEC[dogId]) dogId = 'yuan';
+  const S = SPEC[dogId], u = faceSize / 200, L = Math.hypot(x1 - x0, y1 - y0) || 1, tipLen = (ARM[dogId] || 9.5) * 1.45 * 2.1 * u, q = Math.max(4 * u, L * k - tipLen) / L;
+  ctx.save(); ctx.translate(x0, y0); ctx.scale(u, u);
+  withPen({ k: clamp(Math.pow(120 / Math.max(20, faceSize), 0.3), 0.92, 1.55) }, () => arm(ctx, dogId, S, 0, 0, (x1 - x0) * q / u, (y1 - y0) * q / u));
+  ctx.restore();
 }
 
 // ───────── 頭 ─────────

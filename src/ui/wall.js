@@ -10,7 +10,7 @@ export function heightWall(ctx, w, h, o = {}) {
     ctx.fillStyle = WALL.top; ctx.fillRect(0, y0, w, rh)
     ctx.fillStyle = WALL.low; ctx.fillRect(0, y0 + rh * wains, w, rh * (1 - wains))
     ctx.fillStyle = WALL.line; ctx.fillRect(0, y0 + rh * wains, w, 5)
-    const n = Math.max(4, Math.round(rh / 34)), gap = rh * floor / n
+    const n = Math.max(4, Math.min(13, Math.round(rh / 36))), gap = rh * floor / n
     ctx.font = `800 ${Math.max(11, Math.min(17, gap * 0.42))}px ${FONT}`; ctx.textBaseline = 'middle'
     for (let i = 0; i < n; i++) {
       const y = y0 + rh * floor - i * gap, low = y > y0 + rh * wains

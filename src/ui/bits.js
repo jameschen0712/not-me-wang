@@ -40,10 +40,11 @@ function measure(id, level) {
   const d = x.getImageData(0, 0, S, S).data; let a = S, b = S, e = 0, f = 0
   for (let j = 0; j < S; j += 2) for (let i = 0; i < S; i += 2) if (d[(j * S + i) * 4 + 3] > 40) { if (i < a) a = i; if (i > e) e = i; if (j < b) b = j; if (j > f) f = j }
   if (e <= a) { a = 150; e = 250; b = 180; f = 280 }
-  return box[k] = { cx: (a + e) / 2 - S / 2, cy: (b + f) / 2 - S * 0.7, s: Math.max(e - a, f - b) }
+  return box[k] = { cx: (a + e) / 2 - S / 2, cy: (b + f) / 2 - S * 0.7, s: Math.max(e - a, f - b), w: e - a, h: f - b, top: S * 0.7 - b }
 }
+export const objTop = (id, level) => measure(id, level).top   // 物品最高點離地多高（scale=1）
 export function objectIn(ctx, id, level, cx, cy, size, o = {}) {
-  const m = measure(id, level), k = size / m.s
+  const m = measure(id, level), k = o.fit ? Math.min(size / m.w, o.fit / m.h) : size / m.s
   drawObject(ctx, id, level, cx - m.cx * k, cy - m.cy * k, k, { t: o.t || 0, shake: o.shake || 0 })
 }
 // 小狗頭（先畫好存起來，很多地方會重複用）

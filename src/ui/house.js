@@ -3,7 +3,7 @@ import { h, canvas, begin, cls, text, clamp, lerp, icon, css } from './dom.js'
 import { Shell } from './shell.js'
 import { OBJECTS, RULES, ROOMS, objById, dogById, CRUMBS } from '../data.js'
 import { paintRoom, pos, Smooth } from './scene.js'
-import { drawTreat, badge } from './bits.js'
+import { drawTreat, badge, objTop } from './bits.js'
 import { label, fatText, FONT } from './type.js'
 import { sfx } from './sfx.js'
 
@@ -16,10 +16,11 @@ export class House extends Shell {
     this.smooth = new Smooth(); this.fx = []; this.born = null
     this.cv = canvas('home-cv')
     this.treat = h('b', null, '0'); this.crumbs = h('span', { class: 'cr' })
-    this.stat = h('div', { class: 'hstat' }, h('span', { class: 'st' }, h('span', { class: 'bone' }, icon('treat')), this.treat), this.crumbs)
+    this.stat = h('div', { class: 'hstat' }, h('span', { class: 'st' }, h('span', { class: 'bone' }, icon('bone')), this.treat), this.crumbs)
     this.biteB = h('button', { type: 'button', class: 'bite', 'data-t': 'bite', 'aria-label': '按住來咬' }, h('span', null, '咬'))
     this.joy = h('div', { class: 'joy' }, h('i')); this.alarm = h('div', { class: 'alarm', role: 'alert' })
-    this.stage.append(this.cv, this.joy, this.stat, this.biteB, this.alarm)
+    this.hint = h('p', { class: 'joyhint' }, matchMedia('(pointer: coarse)').matches ? '手指放這邊拖，走路' : '方向鍵走路，按住空白鍵咬')
+    this.stage.append(this.cv, this.hint, this.joy, this.stat, this.biteB, this.alarm)
     const st = this.stage, b = this.biteB
     st.addEventListener('pointerdown', e => { if (e.target === b || b.contains(e.target) || this.jid != null) return; e.preventDefault(); this.jid = e.pointerId; try { st.setPointerCapture(e.pointerId) } catch { /* 合成事件 */ }
       const r = st.getBoundingClientRect(); this.jo = { x: clamp(e.clientX - r.left, 60, r.width - 60), y: Math.min(e.clientY - r.top, r.height - 56), l: r.left, t: r.top }; this.joy.style.transform = `translate(${this.jo.x}px,${this.jo.y}px)`; this.joy.classList.add('on'); this.jmove(e) })
@@ -60,7 +61,7 @@ export class House extends Shell {
   layout(w, H) {
     const tall = H > w * 1.02, g = 5
     if (tall) { const ctl = clamp(H * 0.2, 118, 170), rh = Math.min((H - ctl - g * 2) / 3, w * 0.62); return ROOMS.map((_, i) => ({ x: 0, y: i * (rh + g), w, h: rh })) }
-    const touch = matchMedia('(pointer: coarse)').matches, rw = (w - g * 2) / 3, rh = Math.min(H - (touch ? 0 : 0), rw * 1.12); const y = Math.max(0, (H - rh) / 2 - (H - rh) * 0.2)
+    const touch = matchMedia('(pointer: coarse)').matches, rw = (w - g * 2) / 3, rh = Math.min(touch ? H : H - 104, rw * 1.36); const y = Math.max(0, (H - (touch ? 0 : 104) - rh) / 2)
     return ROOMS.map((_, i) => ({ x: i * (rw + g), y, w: rw, h: rh }))
   }
   event(e, app) {
@@ -75,7 +76,7 @@ export class House extends Shell {
   }
   frame(t, dt) {
     const v = this.s.view; if (!v || !v.house) return; this.born ??= t
-    this.drive(t); const hs = v.house, sv = this.me(v), me = this.predict(sv, dt), left = this.s.left(), keys = v.phase === 'keys'
+    this.drive(t); if ((this.m.x || this.m.y) && !this.moved) { this.moved = t } cls(this.hint, 'off', (this.moved && t - this.moved > 0.8) || v.phase === 'keys'); const hs = v.house, sv = this.me(v), me = this.predict(sv, dt), left = this.s.left(), keys = v.phase === 'keys'
     const near = this.near(me, hs, v), cam = hs.cam, here = cam && cam.room === me.room
     this.time(left, { hurry: keys ? 8 : 10 })
     // 一句提示：緊急的優先
@@ -97,7 +98,8 @@ export class House extends Shell {
 
     const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g, rs = this.layout(w, H); this.rs = rs
     const bot = rs[2].y + rs[2].h; css(this.stage, '--roomsb', Math.round(H - bot) + 'px')
-    const others = this.smooth.step(hs.dogs.filter(d => d.id !== me.id), dt), dogs = [...others, me].map(d => { const p = v.players.find(q => q.id === d.id); return { ...d, dog: p.dog, cone: p.cone, me: d.id === me.id, bark: this.app.voiceOf(d.id).b } })
+    const arrow = t - this.born < 3.5 && !keys
+    const others = this.smooth.step(hs.dogs.filter(d => d.id !== me.id), dt), dogs = [...others, me].map(d => { const p = v.players.find(q => q.id === d.id); return { ...d, dog: p.dog, cone: p.cone, me: d.id === me.id, anon: arrow && d.id === me.id, bark: this.app.voiceOf(d.id).b } })
     const cat = this.catS || (this.catS = new Smooth()); const [ct] = cat.step([{ ...hs.cat, id: 'cat' }], dt)
     this.fx = this.fx.filter(f => t - f.at < 1.4)
     rs.forEach((r, i) => {
@@ -107,10 +109,11 @@ export class House extends Shell {
         names: true, under: (ob, d, p) => { if (hot && hot.id === ob.id && (hot.st === 'free' || hot.st === 'mine')) glow(ctx, p, t) },
         over: (c, W, Hh) => this.over(c, i, W, Hh, hs, v, t, near, me, cam) })
     })
-    if (here) { ctx.save(); const r = rs[me.room], on = cam.state === 'on' || Math.floor(t * 9) % 2; ctx.strokeStyle = on ? '#e23b3b' : '#ffcf24'; ctx.lineWidth = 10; ctx.strokeRect(r.x + 5, r.y + 5, r.w - 10, r.h - 10); ctx.restore() }
+    if (here) { const q = H > w * 1.02 ? rs[me.room === 1 ? 0 : 1] : null; css(this.alarm, 'top', Math.round(q ? q.y + q.h * 0.28 : rs[0].y + rs[0].h * 0.08) + 'px')
+      ctx.save(); const r = rs[me.room], on = cam.state === 'on' || Math.floor(t * 9) % 2; ctx.strokeStyle = on ? '#e23b3b' : '#ffcf24'; ctx.lineWidth = 10; ctx.strokeRect(r.x + 5, r.y + 5, r.w - 10, r.h - 10); ctx.restore() }
     const r = rs[me.room], mp = pos(me.room, me.x, me.y, r.w, r.h)
     // 剛開場用大箭頭指出自己
-    if (t - this.born < 3.5 && !keys) { const y = r.y + mp.py - 100 * mp.scale - 22 + Math.sin(t * 9) * 5; ctx.save(); ctx.translate(clamp(r.x + mp.px, 60, w - 60), Math.max(40, y - 14)); fatText(ctx, '這隻是你', 0, -10, 24, { fill: '#ffcf24', wobble: 0.4 }); ctx.fillStyle = '#ffcf24'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-10, 8); ctx.lineTo(10, 8); ctx.lineTo(0, 22); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore() }
+    if (arrow) { const y = r.y + mp.py - 100 * mp.scale - 22 + Math.sin(t * 9) * 5; ctx.save(); ctx.translate(clamp(r.x + mp.px, 60, w - 60), Math.max(40, y - 14)); fatText(ctx, '這隻是你', 0, -16, 24, { fill: '#ffcf24', wobble: 0.4 }); ctx.fillStyle = '#ffcf24'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-10, 7); ctx.lineTo(10, 7); ctx.lineTo(0, 21); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore() }
   }
   near(me, hs, v) {
     let best = null, bd = RULES.biteRange + 2.5
@@ -127,10 +130,10 @@ export class House extends Shell {
     if (me.room === i) { if (i < 2) door(W, ROOMS[i + 1].name, 1); if (i > 0) door(0, ROOMS[i - 1].name, -1) }
     // 誰咬的（狗都在現場，看得到）
     for (const o of hs.objects) { const d = objById[o.id]; if (d.room !== i) continue; const p = pos(i, d.x, d.y, W, H), hot = near && near.id === o.id
-      const y = Math.max(30, p.py - 58 * p.scale)
-      if (hot && near.st !== 'other') ring(ctx, p.px, y, o, near, t, me)
+      const y = Math.max(26, p.py - objTop(o.id, o.level) * p.scale - 14), side = hot ? (me.x > d.x ? -1 : 1) * 24 : 0
+      if (hot && near.st !== 'other') ring(ctx, p.px + side, y, o, t, me)
       else if (o.level) { const own = o.owner === 'cat' ? null : v.players.find(q => q.id === o.owner); token(ctx, p.px, y, own, o.level, t, own && own.id === me.id) }
-      else if (o.prog > 0) ring(ctx, p.px, y, o, { st: 'free' }, t, me)
+      else if (o.prog > 0) ring(ctx, p.px, y, o, t, me, 0.62)
     }
     for (const f of this.fx) { const k = t - f.at
       if (f.k === 'level' && f.o.room === i) { const p = pos(i, f.o.x, f.o.y, W, H); ctx.globalAlpha = clamp(2.6 - k * 2); if (f.mine) for (let q = 0; q < f.lv; q++) drawTreat(ctx, p.px + (q - (f.lv - 1) / 2) * 30, p.py - 70 * p.scale - k * 30, 13); ctx.globalAlpha = 1 }
@@ -141,13 +144,14 @@ export class House extends Shell {
   }
 }
 function glow(ctx, p, t) { ctx.save(); const r = 34 * p.scale; const g = ctx.createRadialGradient(p.px, p.py - r * 0.4, 0, p.px, p.py - r * 0.4, r * (1.7 + Math.sin(t * 6) * 0.12)); g.addColorStop(0, 'rgba(255,232,120,.95)'); g.addColorStop(0.55, 'rgba(255,214,60,.5)'); g.addColorStop(1, 'rgba(255,214,60,0)'); ctx.fillStyle = g; ctx.fillRect(p.px - r * 2, p.py - r * 2.4, r * 4, r * 4); ctx.restore() }
-function ring(ctx, x, y, o, near, t, me) {
-  const R = 19, mine = o.owner === me.id; ctx.save(); ctx.lineCap = 'round'
+function ring(ctx, x, y, o, t, me, k = 1) {
+  const R = 19, mine = o.owner === me.id; ctx.save(); ctx.translate(x, y); ctx.scale(k, k); x = y = 0; ctx.lineCap = 'round'
   ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill(); ctx.stroke()
   ctx.strokeStyle = '#d8cdb8'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.stroke()
   if (o.level < 3 && o.prog > 0) { ctx.strokeStyle = '#e23b3b'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(x, y, R, -Math.PI / 2, -Math.PI / 2 + o.prog * Math.PI * 2); ctx.stroke() }
-  ctx.font = `900 15px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#2a2025'; ctx.fillText(o.level >= 3 ? '滿' : `${mine ? o.level : 0}級`, x, y + 1)
-  ctx.restore(); void near
+  ctx.font = `900 15px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#2a2025'; ctx.fillText(o.level >= 3 ? '滿' : `${(mine ? o.level : 0) + 1}級`, x, y + 1)
+  if (mine) for (let i = 0; i < o.level; i++) { ctx.beginPath(); ctx.arc(x + (i - (o.level - 1) / 2) * 11, y + 27, 4.4, 0, 7); ctx.fillStyle = '#e23b3b'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 2; ctx.fill(); ctx.stroke() }
+  ctx.restore(); void t
 }
 function token(ctx, x, y, own, level, t, mine) {
   const s = 30; ctx.save(); badge(ctx, own ? own.dog : 'cat', x, y, s * 1.1, mine ? '#ffcf24' : '#fff8ea'); ctx.fillStyle = '#e23b3b'; ctx.strokeStyle = '#2a2025'
