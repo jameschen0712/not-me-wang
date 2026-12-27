@@ -1,7 +1,7 @@
 // 進入點：決定現在該顯示哪個畫面、把聲音與震動接上、處理斷線提示
 import { RULES, ROOMS, dogById, VERSION } from './data.js'
 import { lastRoom, normalizeCode } from './ui/deps.js'
-import { h, btn, store, still, toast, sheet, closeSheet, sheetFrame, hasSheet, text, cls } from './ui/dom.js'
+import { h, btn, store, still, toast, sheet, closeSheet, dropSheet, sheetFrame, hasSheet, text, cls } from './ui/dom.js'
 import { sfx, barkSound, music, unlock, volume } from './ui/sfx.js'
 import { mic } from './ui/mic.js'
 import { HostSession, GuestSession } from './ui/session.js'
@@ -22,8 +22,8 @@ const root = document.getElementById('app')
 const app = {
   session: null, screen: null, key: '', t: 0, voices: {}, shakeK: 0, set: { sfx: true, music: true, shake: true, ...store.get('set', {}) },
 
-  show(key, make) { if (this.key === key) return; this.screen && this.screen.destroy && this.screen.destroy(); if (!document.querySelector('.sheet .pc')) closeSheet(); this.key = key; this.screen = make(); this.root2.replaceChildren(this.screen.el); this.root2.scrollTop = 0 },
-  home(msg, title) { this.drop(); this.show('home' + Math.random(), () => new Home(this)); music('lobby'); if (msg) sheet(title || '回到首頁了', h('div', { class: 'msg' }, h('p', null, msg), btn('知道了', closeSheet, { cls: 'big yellow', t: 'ok' }))) },
+  show(key, make) { if (this.key === key) return; this.screen && this.screen.destroy && this.screen.destroy(); dropSheet(); this.key = key; this.screen = make(); this.root2.replaceChildren(this.screen.el); this.root2.scrollTop = 0 },
+  home(msg, title) { closeSheet(); this.drop(); this.show('home' + Math.random(), () => new Home(this)); music('lobby'); if (msg) sheet(title || '回到首頁了', h('div', { class: 'msg' }, h('p', null, msg), btn('知道了', closeSheet, { cls: 'big yellow', t: 'ok' }))) },
   drop() { if (this.session) { const s = this.session; this.session = null; s.on({}); s.close() } mic.disable(); this.net(null); wake(false) },
 
   // ── 開始一場 ──
@@ -73,9 +73,9 @@ const app = {
   settings() {
     const row = (k, name, sub) => { const b = h('button', { type: 'button', class: 'switch' + (this.set[k] ? ' on' : ''), role: 'switch', 'aria-checked': String(this.set[k]), 'data-t': 'set-' + k, onclick: () => { this.set[k] = !this.set[k]; store.set('set', this.set); b.classList.toggle('on', this.set[k]); b.setAttribute('aria-checked', String(this.set[k])); applyVolume(); sfx('tap') } }, h('i'), h('span', null, h('b', null, name), sub ? h('small', null, sub) : null)); return b }
     const micB = btn(mic.status === 'on' ? '關掉麥克風' : '打開麥克風', () => { mic.toggle(); closeSheet() }, { cls: 'white', icon: 'mic', t: 'set-mic' })
-    sheet('設定', h('div', { class: 'setl' }, row('sfx', '音效和狗叫'), row('music', '背景音樂'), row('shake', '畫面震動'), this.session ? micB : null, this.session ? btn('離開房間', () => this.leaveAsk(), { cls: 'ghost', t: 'set-leave' }) : null, h('small', { class: 'ver' }, `版本 ${VERSION}`)))
+    sheet('設定', h('div', { class: 'setl' }, row('sfx', '音效和狗叫'), row('music', '背景音樂'), row('shake', '畫面震動'), this.session ? micB : null, this.session ? btn('離開房間', () => this.leaveAsk(), { cls: 'ghost', t: 'set-leave' }) : null, h('small', { class: 'ver' }, `版本 ${VERSION}`)), { keep: true })
   },
-  leaveAsk() { const s = this.session, solo = s && s.lobby && s.lobby.solo; if (solo && !s.view) return this.home(); sheet(s && s.host && !solo ? '離開的話，房間會關掉' : '要離開嗎？', h('div', { class: 'msg' }, h('p', null, s && s.host && !solo ? '大家會一起回到首頁。' : solo ? '這場試玩不會保留。' : '你的狗會交給電腦繼續玩。'), btn('離開', () => this.home(), { cls: 'big red', t: 'leave-yes' }), btn('留下來', closeSheet, { cls: 'white', t: 'leave-no' }))) },
+  leaveAsk() { const s = this.session, solo = s && s.lobby && s.lobby.solo; if (solo && !s.view) return this.home(); sheet(s && s.host && !solo ? '離開的話，房間會關掉' : '要離開嗎？', h('div', { class: 'msg' }, h('p', null, s && s.host && !solo ? '大家會一起回到首頁。' : solo ? '這場試玩不會保留。' : '你的狗會交給電腦繼續玩。'), btn('離開', () => this.home(), { cls: 'big red', t: 'leave-yes' }), btn('留下來', closeSheet, { cls: 'white', t: 'leave-no' })), { keep: true }) },
 
   // ── 連線狀況 ──
   net(msg) { cls(this.bar, 'on', !!msg); if (msg) text(this.bar, msg) },

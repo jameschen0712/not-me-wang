@@ -108,10 +108,12 @@ export function sheet(title, body, o = {}) {
     h('div', { class: 'paper-b' }, body))
   const wrap = h('div', { class: 'sheet' }, h('div', { class: 'shade', onclick: () => o.lock || close() }), paper)
   document.getElementById('app').append(wrap)
-  openSheet = { wrap, close, frame: o.frame }
+  openSheet = { wrap, close, frame: o.frame, keep: o.keep }
   paper.focus({ preventScroll: true })
   return close
 }
 export function closeSheet() { openSheet && openSheet.close() }
+// 換畫面時收起抽屜；設定、離開確認、明信片這種跟畫面無關的留著
+export function dropSheet() { if (openSheet && !openSheet.keep && !openSheet.wrap.querySelector('.pc')) openSheet.close() }
 export function sheetFrame(t, dt) { openSheet && openSheet.frame && openSheet.frame(t, dt) }
 export const hasSheet = () => !!openSheet

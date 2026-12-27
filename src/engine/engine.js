@@ -16,8 +16,8 @@ const Y_SPEED = 0.6;                 // 前後走比左右走慢（2.5D 透視�
 
 const num = v => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
-const r1 = v => Math.round(v * 10) / 10;
-const r2 = v => Math.round(v * 100) / 100;
+const r1 = v => Math.round(v * 10) / 10 + 0;    // + 0：避免出現 -0
+const r2 = v => Math.round(v * 100) / 100 + 0;
 
 export class Game {
   constructor({ mode = 'full', seed = 1, players = [], firstOwner } = {}) {

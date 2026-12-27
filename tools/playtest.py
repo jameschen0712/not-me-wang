@@ -89,7 +89,7 @@ class Hand:
         else: await self.p.mouse.move(x, y)
     async def up(self, i=0):
         if self.touch:
-            if i in self.f: del self.f[i]; await self._send('touchEnd')
+            if i in self.f: x, y = self.f.pop(i); await self.c.send('Input.dispatchTouchEvent', dict(type='touchEnd', touchPoints=[dict(x=x, y=y, id=i)]))   # touchEnd 只列「放開的那根」
         else: await self.p.mouse.up()
     async def tap(self, x, y, i=7, hold=0.05): await self.down(x, y, i); await asyncio.sleep(hold); await self.up(i)
 
@@ -428,7 +428,7 @@ async def layout(r, a):
     p.name = '王大明先生你好'; await p.tap('host'); await asyncio.sleep(.2); await pg.fill('#nm', p.name); await p.tap('go'); await r.lobby(p)
     for _ in range(a.players - 1): await p.tap('addbot'); await asyncio.sleep(.15)
     await snap('04lobby'); await p.tap('qr'); await asyncio.sleep(.5); await snap('05qr'); await p.tap('close'); await asyncio.sleep(.2); await p.tap('mode-' + a.mode)
-    await p.tap('start'); full = a.mode == 'full'
+    await pg.evaluate("__test.app.session.start('p0', 7)"); full = a.mode == 'full'   # 指定自己先當主人，兩種角色的畫面都拍得到
     for rd, who in ((1, 'o'), (2, 'd')):
         n = f'{rd}{who}'; await until(ph('leave') + f' && __test.view.round === {rd} && __test.view.left < 3.2', 1); await snap(n + '1leave')
         if full:
@@ -488,8 +488,9 @@ async def broken(r, a):
 
 async def touch(r, a):
     """手指操作的死角：雙指同時按、拖完再點、快速連點、尾巴＋指人＋叫 三件事一起做。"""
-    A = await r.player('A390', seen=True); code = await r.host(A, 'quick'); B = await r.player('B390', room=code, seen=True); await r.join(B); await A.tap('addbot'); await A.tap('start'); await A.page.evaluate('__test.speed(4)')
+    A = await r.player('A390', seen=True); code = await r.host(A, 'quick'); B = await r.player('B390', room=code, seen=True); await r.join(B); await A.tap('addbot'); await asyncio.sleep(.3); await A.page.evaluate("__test.app.session.start('p0')"); await A.page.evaluate('__test.speed(4)')
     await B.page.wait_for_function("__test.view && __test.view.phase === 'interrogate'", timeout=60000); await A.page.evaluate('__test.speed(1)'); await asyncio.sleep(.5)
+    if (await B.state())['v']['me']['role'] == 'owner': A, B = B, A
     s = await A.state(); ob = [o['id'] for o in s['v']['court']['objects']]; await A.tap('ev-' + ob[0]); await asyncio.sleep(.3); await A.tap('ask'); await asyncio.sleep(.7)
     b = await B.box('[data-t=tail]'); await B.h.down(b['cx'], b['cy'], 1); await asyncio.sleep(.3); await B.tap('slot-cat', finger=2); await asyncio.sleep(.4); s = await B.state(); c = s['v']['court']; me = next(d for d in c['dogs'] if d['id'] == s['me']); r.note(f"一手壓尾巴、另一手點嫌犯：point={me['point']}"); me['point'] or r.issue('B', '一手壓著尾巴時，另一手點嫌犯沒有反應')
     n0 = await B.page.evaluate("__pt.ev.filter(e=>e==='bark').length"); await B.tap('bark', finger=3, hold=.25); await asyncio.sleep(.4); r.note(f"一手壓尾巴、另一手叫：叫聲事件 +{await B.page.evaluate('__pt.ev.filter(e=>e===' + chr(34) + 'bark' + chr(34) + ').length') - n0}")
