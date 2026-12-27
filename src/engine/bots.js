@@ -4,7 +4,7 @@ import { RULES, ROOMS, objById, reach } from '../data.js';
 import { Tail, Hand } from './tailsim.js';
 
 // 主人推理的準度（調難度只動這裡）
-export const OWNER_SKILL = { fog: 0.3, crumb: 1.0, tail: 8, point: 0.2, photo: 5, heard: 1.1, cat: { 2: 0.4, 3: -0.6, 4: -1.5, 5: -2 }, calmTail: 0.33 };
+export const OWNER_SKILL = { fog: 0.3, crumb: 1.0, tail: 8, point: 0.3, photo: 5, heard: 1.1, cat: { 2: -0.7, 3: -0.5, 4: -0.6, 5: -0.4 }, calmTail: 0.33 };
 // cat＝多願意算給貓（依狗的數量，負的＝寧可算給狗）：狗少時貓真的做得多；狗多時貓頂多一件，猜狗比較划算
 
 const inReach = (d, o) => d.room === o.room && reach(d, o) <= RULES.biteRange;
@@ -13,18 +13,23 @@ const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 // 壓尾巴的手法，比例當作一般朋友局的樣子
 const HAND_KINDS = ['steady', 'shaky', 'over', 'hold', 'free'], HAND_ODDS = [0.28, 0.32, 0.15, 0.2, 0.05];
 
+// 新手第一局的電腦主人：線索看得比較不準、比較常怪貓、最多喊一次
+export const EASY = { sharp: 0.35, fog: 1.1, cat: 1.2, shouts: 1 };
+
 export function createBrain(rng) {
   return {
     // 個性：整場不變
-    greed: rng.range(0.15, 1), nerve: rng.range(0, 1), honest: rng.range(0.05, 0.4),
+    greed: rng.range(0.15, 1), nerve: rng.range(0, 1), honest: rng.range(0, 0.4),
     hand: HAND_KINDS[rng.weighted(HAND_ODDS)], chatty: rng.range(0.5, 1.5), sharp: rng.range(0.75, 1.25),
+    grudge: {}, mem: { heard: [] },                             // 記仇簿；當主人時對這局的印象
     key: '', m: {},
   };
 }
 
 export function think(b, v, dt, rng) {
   const key = `${v.round}/${v.phase}`;
-  if (b.key !== key) { b.key = key; b.m = { t: 0, wait: rng.range(0.3, 1.2) }; }
+  if (b.key !== key) {
+    if (v.phase === 'leave' || b.memRound !== v.round) { b.memRound = v.round; b.mem = { heard: [] }; } b.key = key; b.m = { t: 0, wait: rng.range(0.3, 1.2) }; }
   // 有真人在場時節奏放慢約 25%（真人要讀畫面）；全電腦的模擬不受影響
   const m = b.m; m.pace = v.players.some(p => !p.bot && p.on) && (v.phase === 'mischief' || v.phase === 'pick') ? 0.75 : 1;
   m.t += dt; m.wait -= dt * m.pace;
@@ -33,7 +38,6 @@ export function think(b, v, dt, rng) {
     if (v.phase === 'mischief') ownerWatch(b, m, v, rng, out);
     else if (v.phase === 'pick' || (v.phase === 'keys' && v.office)) ownerKnock(m, v, rng, out);
     else if (v.phase === 'interrogate') ownerAsk(b, m, v, rng, out);
-    else if (v.phase === 'verdict') ownerJudge(b, m, v, rng, out);
   } else if (v.phase === 'mischief') dogMischief(b, m, v, dt, rng, out);
   else if (v.phase === 'keys') (v.house ? dogKeys : dogKeysQuick)(b, m, v, rng, out);
   else if (v.phase === 'pick') dogPick(b, m, v, rng, out);
@@ -69,10 +73,12 @@ function barkMaybe(b, m, rng, out, rate, dt) {
 
 // ───────────── 狗：拆家 ─────────────
 
+// 電腦狗的胃口：基本想吃幾塊、貪心的再多幾塊
+export const APPETITE = { base: 0.5, greed: 2.7 };
 // 這局打算吃幾塊點心（goal）、最多動幾樣東西（cap）。狗越多越懂得見好就收，偶爾整局裝乖
 function appetite(b, m, dogs, rng) {
   if (m.goal !== undefined) return;
-  m.goal = Math.max(1, Math.round(1 + b.greed * 3.2 + rng.gauss() * 0.9));
+  m.goal = Math.max(1, Math.round(APPETITE.base + b.greed * APPETITE.greed + rng.gauss() * 0.9));
   const more = clamp(1.25 / dogs - 0.03 + (b.greed - 0.57) * 0.5, 0.04, 0.9);
   m.cap = rng.chance(0.05) ? 0 : 1;
   while (m.cap && m.cap < 4 && rng.chance(m.cap === 1 ? more : more * 0.6)) m.cap++;
@@ -242,11 +248,12 @@ function dogPick(b, m, v, rng, out) {
 // ───────────── 狗：審問 ─────────────
 
 function dogCourt(b, m, v, dt, rng, out) {
+  remember(b, m, v);
   const c = v.court, a = c.ask;
   if (!a || a.stage !== 'react') { m.ask = null; barkMaybe(b, m, rng, out, a ? 0.05 : 0.035, dt); return; }
   if (m.ask !== a.objId) {
     m.ask = a.objId; m.at = 0;
-    m.pointAt = rng.range(0.7, 4); m.barkIn = rng.range(0.3, 1.6);
+    m.pointAt = rng.range(0.7, a.total * 0.8); m.barkIn = rng.range(0.3, 1.6);
     m.wag = new Tail(rng.next()); m.hand = new Hand(rng.chance(0.85) ? b.hand : rng.pick(HAND_KINDS), rng);
     m.target = whom(b, v, a.objId, rng);
   }
@@ -263,19 +270,35 @@ function dogCourt(b, m, v, dt, rng, out) {
   }
 }
 
+// 電腦狗指人的習慣（調「多數決準不準」只動這裡）
+export const POINT = { betray: 6.5, crumb: 1.4, heard: 0.8, cone: 0.4, grudge: 1.8, cat: 0.5, realCat: 1.6 };
+
+// 主人信了真話 +1、信了假話 +2：出賣真兇最可信，栽贓看起來最像的（同色碎屑、嘴巴沒停）賺比較多，還有人是在記仇
 function whom(b, v, objId, rng) {
-  if (rng.chance(0.08)) return null;                          // 裝傻不指
-  const truth = v.truthMap[objId], me = v.me.id, crumb = objById[objId].crumb;
-  if (truth !== me && truth !== 'cat') {
-    // 出賣：看人品，真兇分數領先時更想出賣
-    const s = id => v.players.find(p => p.id === id)?.score ?? 0;
-    if (rng.chance(b.honest + (s(truth) > s(me) ? 0.12 : 0))) return truth;
+  if (rng.chance(0.05)) return null;                          // 裝傻不指
+  const truth = v.truthMap[objId], me = v.me.id, crumb = objById[objId].crumb, level = v.court.objects.find(o => o.id === objId).level;
+  const s = id => v.players.find(p => p.id === id)?.score ?? 0, ids = v.court.dogs.map(d => d.id).filter(id => id !== me);
+  const lead = Math.max(...ids.map(s)), opts = [];
+  for (const d of v.court.dogs) {
+    if (d.id === me) continue;
+    let w = 1 + (d.crumbs.includes(crumb) ? POINT.crumb : 0) + (v.court.heard.includes(d.id) ? POINT.heard : 0) + (d.cone ? POINT.cone : 0) + (b.grudge[d.id] ?? 0) * POINT.grudge;
+    if (s(d.id) === lead && lead > s(me)) w += 0.5;           // 分數最高的先拉下來
+    if (d.id === truth) w += truth === me ? 0 : POINT.betray * (0.4 + b.honest * 3);
+    opts.push({ id: d.id, w });
   }
-  if (truth === 'cat' && rng.chance(0.35)) return 'cat';
-  const ids = v.court.dogs.filter(d => d.id !== me && d.id !== truth);
-  const opts = ids.map(d => ({ id: d.id, w: d.crumbs.includes(crumb) ? 3 : 1 }));
-  if (truth !== 'cat') opts.push({ id: 'cat', w: 0.9 });
+  if (truth === 'cat') opts.push({ id: 'cat', w: POINT.realCat * opts.length / 2 });
+  else if (level < 3) opts.push({ id: 'cat', w: POINT.cat });
   return opts.length ? opts[rng.weighted(opts.map(o => o.w))].id : null;
+}
+
+// 記仇：誰指過我，記一筆；過一陣子會淡掉
+function remember(b, m, v) {
+  const L = v.court.log; m.logged ??= 0;
+  for (; m.logged < L.length; m.logged++) {
+    for (const id in b.grudge) b.grudge[id] *= 0.7;
+    const pts = L[m.logged].points;
+    for (const from in pts) if (pts[from] === v.me.id) b.grudge[from] = Math.min(2, (b.grudge[from] ?? 0) + 1);
+  }
 }
 
 // ───────────── 主人 ─────────────
@@ -286,58 +309,51 @@ function ownerKnock(m, v, rng, out) {
   if (m.t >= m.knock) { m.knock = m.t + rng.range(2.5, 7); if (rng.chance(0.6)) out.push({ t: 'knock' }); }
 }
 
+// 主人只看得到三扇窗在不在震，沒有精確的時間表
 function ownerWatch(b, m, v, rng, out) {
-  const f = v.office;
-  if (f.shoutsLeft && !f.shoutWait && !f.cam && !m.shoot && v.left > RULES.shoutLastCall + 1) {
-    // 動靜一多就喊；拖到後面還沒喊就隨便找時機
-    if (m.yell) { if (m.t >= m.yell) { m.yell = 0; m.yellFrom = m.t + rng.range(8, 14); out.push({ t: 'shout' }); } }
-    else if (m.t > (m.yellFrom ??= rng.range(6, 16))) {
-      const busy = f.feed.filter(e => e.kind === 'noise' && e.at > m.t - 4).length;
-      if (rng.chance(busy >= 2 ? 0.3 : busy ? 0.12 : v.left < 24 ? 0.03 : 0)) m.yell = m.t + rng.range(0.3, 0.9);
-    }
+  const f = v.office, hot = f.rooms.map(r => r.hot), loud = Math.max(...hot), busy = hot.indexOf(loud);
+  ownerKnock(m, v, rng, out);
+  // 喊完聽到誰的嘴巴沒停：順便記得那時候哪間最吵（人的印象，不一定記得住）
+  f.shouts.forEach((s, i) => { if (s.left > 0) for (const id of s.heard) if (!b.mem.heard.some(h => h.i === i && h.id === id)) b.mem.heard.push({ i, id, room: loud > 0.2 && rng.chance(0.75) ? busy : null }); });
+
+  const canShout = f.shoutsLeft > (b.easy ? RULES.shouts - EASY.shouts : 0);
+  if (canShout && !f.shoutWait && !f.cam && !m.shoot && v.left > RULES.shoutLastCall + 1) {
+    if (m.yell) { if (m.t >= m.yell) { m.yell = 0; m.yellFrom = m.t + rng.range(6, 11); out.push({ t: 'shout' }); } }
+    else if (m.t > (m.yellFrom ??= rng.range(3, 11)) && rng.chance(loud > 0.6 ? 0.25 : loud > 0.2 ? 0.1 : v.left < 16 ? 0.03 : 0)) m.yell = m.t + rng.range(0.3, 0.9);
   }
-  if (!f.looks || f.cam) return;
-  m.from ??= rng.range(9, 32);                                // 太早看沒東西，等一下再說
-  if (m.shoot) { if (m.t >= m.shoot.at) out.push({ t: 'cam', room: m.shoot.room }); return; }
-  const noises = f.feed.filter(e => e.kind === 'noise');
-  m.seen ??= 0;
-  const fresh = noises.slice(m.seen); m.seen = noises.length;
-  if (m.t < m.from) return;
-  if (fresh.length && rng.chance(0.65)) { m.shoot = { room: fresh[fresh.length - 1].room, at: m.t + rng.range(0.3, 1.1) }; return; }
-  if (v.left < 12) {
-    const count = ROOMS.map((_, r) => 0.5 + noises.filter(n => n.room === r && n.at > m.t - 20).length);
-    m.shoot = { room: rng.weighted(count), at: m.t + rng.range(0.2, 1.5) };
-  }
+  if (!f.looks || f.cam || m.yell) return;
+  if (m.shoot) { if (m.t >= m.shoot.at) { out.push({ t: 'cam', room: m.shoot.room }); m.last = m.shoot.room; m.shoot = null; m.from = m.t + rng.range(6, 12); } return; }
+  m.from ??= rng.range(3, 14);
+  const late = v.left < 6 + f.looks * 5;                      // 再不看就沒機會了
+  if (m.t < m.from && !late) return;
+  if (loud > 0.3 && rng.chance(0.3)) m.shoot = { room: busy, at: m.t + rng.range(0.3, 1) };
+  else if (late && rng.chance(0.15)) m.shoot = { room: rng.weighted(hot.map((h, i) => h + (i === m.last ? 0.1 : 0.4))), at: m.t + rng.range(0.2, 1) };
 }
 
 // 每件東西對每個嫌疑人的可疑程度（越高越像）。全部來自主人看得到的線索。
-export function suspicion(v, fogOf, sharp = 1) {
+export function suspicion(v, fogOf, sharp = 1, blameCat = 0, mem = { heard: [] }) {
   const c = v.court, K = OWNER_SKILL, n = c.dogs.length;
   const catShare = clamp(RULES.catObjects(n + 1) * 0.6 / Math.max(1, c.objects.length), 0.05, 0.9);
   const table = {};
   for (const o of c.objects) {
     const def = objById[o.id], row = {};
     // 貓最多弄到 2 級，咬爛成 3 級的一定是狗
-    row.cat = o.level >= 3 ? -99 : Math.log(catShare / ((1 - catShare) / n)) + (K.cat[n] ?? 0) + fogOf(o.id, 'cat');
+    row.cat = o.level >= 3 ? -99 : Math.log(catShare / ((1 - catShare) / n)) + (K.cat[n] ?? 0) + blameCat + fogOf(o.id, 'cat');
     for (const d of c.dogs) {
       let s = fogOf(o.id, d.id);
       if (d.crumbs.includes(def.crumb)) s += K.crumb * sharp;
       else if (!d.crumbs.length) s -= 0.35 * sharp;
-      const p = c.photo;
-      if (p) {
+      for (const p of c.photos) {
         const shot = p.dogs.find(q => q.id === d.id);
-        if (shot && p.room === def.room) {
-          const d0 = reach(shot, def);
-          if (shot.act === 'bite') s += d0 <= RULES.biteRange ? K.photo : -0.5;
-          else if (d0 <= RULES.biteRange) s += 0.5;
-          if (shot.crumbs.includes(def.crumb)) s += 0.5 * sharp;
-        }
-        // 別間同時有動靜 → 照片裡的狗有不在場證明
-        if (shot && p.room !== def.room && c.feed.some(e => e.kind === 'noise' && e.room === def.room && Math.abs(e.at - p.at) < 2)) s -= 0.7 * sharp;
+        if (!shot || p.room !== def.room) continue;
+        const d0 = reach(shot, def);
+        if (shot.act === 'bite') s += d0 <= RULES.biteRange ? K.photo : -0.5;
+        else if (d0 <= RULES.biteRange) s += 0.5;
+        if (shot.crumbs.includes(def.crumb)) s += 0.5 * sharp;
       }
-      // 喊話時嘴巴沒停：一定有在咬東西；同時哪間有動靜，那間的東西就更可疑
-      for (const e of c.feed) if (e.kind === 'shout' && e.heard.includes(d.id)) {
-        const rooms = c.feed.filter(q => q.kind === 'noise' && q.at > e.at - 3 && q.at < e.at + 4).map(q => q.room);
+      // 喊話時嘴巴沒停：一定有在咬東西；要是記得那時哪間在吵，那間的東西更可疑
+      if (c.heard.includes(d.id)) {
+        const rooms = mem.heard.filter(h => h.id === d.id && h.room !== null).map(h => h.room);
         s += K.heard * sharp * (rooms.includes(def.room) ? 1 : rooms.length ? 0.1 : 0.4);
       }
       for (const l of c.log) {
@@ -360,8 +376,8 @@ export function suspicion(v, fogOf, sharp = 1) {
 function deduce(b, m, v, rng) {
   // 看走眼的程度一局固定，不會每次想都跳來跳去
   const fog = b.fogRound === v.round ? b.fog : (b.fogRound = v.round, b.fog = {});
-  const f = (o, w) => fog[`${o}/${w}`] ??= rng.gauss() * OWNER_SKILL.fog;
-  const table = suspicion(v, f, b.sharp), plan = {}, used = {};
+  const f = (o, w) => fog[`${o}/${w}`] ??= rng.gauss() * (b.easy ? EASY.fog : OWNER_SKILL.fog);
+  const table = suspicion(v, f, b.easy ? EASY.sharp : b.sharp, b.easy ? EASY.cat : 0, b.mem), plan = {}, used = {};
   const cells = [];
   for (const o in table) {
     const vals = Object.entries(table[o]), sum = vals.reduce((s, [, x]) => s + Math.exp(x), 0);
@@ -389,7 +405,10 @@ function assignOne(v, plan, out) {
 
 function ownerAsk(b, m, v, rng, out) {
   const c = v.court;
-  if (c.ask) { m.wait = rng.range(1.4, 3.2); return; }
+  // 給真人看畫面和吵架的時間：開場至少 3 秒才問，每次揭曉後再等 2～4 秒
+  const human = v.players.some(p => !p.bot && p.on);
+  if (!m.opened) { m.opened = true; m.wait = rng.range(3, 4.5); }
+  if (c.ask) { m.wait = human ? rng.range(2, 4) : rng.range(1.4, 3.2); return; }
   if (m.wait > 0) return;
   if (c.asksLeft > 0) {
     // 先問還猜不準又咬得兇的
@@ -400,12 +419,6 @@ function ownerAsk(b, m, v, rng, out) {
     });
     if (opts.length) { out.push({ t: 'ask', objId: opts[rng.weighted(opts.map(o => o.w * o.w))].id }); return; }
   }
-  m.wait = rng.range(0.6, 1.5);
-  if (!assignOne(v, deduce(b, m, v, rng).plan, out)) out.push({ t: 'submit' });
-}
-
-function ownerJudge(b, m, v, rng, out) {
-  if (m.wait > 0) return;
   m.wait = rng.range(0.6, 1.5);
   if (!assignOne(v, deduce(b, m, v, rng).plan, out)) out.push({ t: 'submit' });
 }

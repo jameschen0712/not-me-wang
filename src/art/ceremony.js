@@ -76,7 +76,7 @@ export function drawCeremony(ctx, w, h, o = {}) {
   }
   confetti(count >> 1, count);
   // 不服氣的一句話，輪流講
-  if (bubbles.length && t > CEREMONY.end) { const e = t - CEREMONY.end, i = Math.floor(e / 2.4) % bubbles.length, k = (e % 2.4) / 2.4, [x, y] = bubbles[i]; if (k < 0.8) bubble(ctx, GRUMBLE[(i + Math.floor(e / 2.4 / bubbles.length) * 2) % GRUMBLE.length], x, Math.max(y, h * 0.13), clamp(unit * 0.21, 13, 26), w, back(k * 9)); }
+  if (bubbles.length && t > CEREMONY.end) { const e = t - CEREMONY.end, i = Math.floor(e / 2.4) % bubbles.length, k = (e % 2.4) / 2.4, [x, y] = bubbles[i]; if (k < 0.8 && h > 230) bubble(ctx, GRUMBLE[(i + Math.floor(e / 2.4 / bubbles.length) * 2) % GRUMBLE.length], x, Math.max(y, h * 0.13), clamp(unit * 0.21, 13, 26), w, back(k * 9)); }
   if (win && wk < 1) { ctx.fillStyle = `rgba(255,255,255,${(1 - wk) * 0.8})`; ctx.fillRect(0, 0, w, h); }
   ctx.restore();
   return { revealed: R.filter(r => t >= at[r.id]).map(r => r.id), win, done: t >= CEREMONY.end };

@@ -123,7 +123,7 @@ export function sheet(title, body, o = {}) {
   return close
 }
 export function closeSheet() { openSheet && openSheet.close() }
-// 換畫面時收起抽屜；設定、離開確認、明信片這種跟畫面無關的留著
-export function dropSheet() { if (openSheet && !openSheet.keep && !openSheet.wrap.querySelector('.pc')) openSheet.close() }
+// 換階段、開始問話時一律收起抽屜，不准蓋住遊戲；只有「確定要離開嗎」留著，不然按不到
+export function dropSheet() { if (openSheet && !openSheet.keep) openSheet.close() }
 export function sheetFrame(t, dt) { openSheet && openSheet.frame && openSheet.frame(t, dt) }
 export const hasSheet = () => !!openSheet

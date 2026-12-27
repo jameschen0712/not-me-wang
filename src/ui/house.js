@@ -4,7 +4,7 @@ import { Shell } from './shell.js'
 import { RULES, reach as gap, ROOMS, objById, dogById, CRUMBS } from '../data.js'
 import { paintRoom, pos, Smooth } from './scene.js'
 import { drawTreat, badge, objTop } from './bits.js'
-import { drawOwnerHand, ART } from './deps.js'
+import { drawOwnerHand, drawBehindDoor, ART } from './deps.js'
 import { label, fatText, FONT } from './type.js'
 import { sfx } from './sfx.js'
 
@@ -94,6 +94,7 @@ export class House extends Shell {
     else if (here) this.say(cam.state === 'warn' ? '主人要看了！放開手別動！' : '主人正在看！不准動！', 'bad')
     else if (cam) this.say(`主人在看${ROOMS[cam.room].name}，這裡安全`, 'good')
     else if (fl) this.say(fl.m, fl.tone || '')
+    else if (keys && left < 1.3) this.say('主人進門了，裝乖！', 'bad')
     else if (keys) this.say(sv.crumbs.length ? '主人回來了！撞別的狗，把碎屑蹭掉！' : '主人回來了！離臉上有碎屑的狗遠一點！', 'bad')
     else if (sv.act === 'bite') this.say(near && near.lv ? `${near.d.name}已經到手，再咬更值錢` : '別放手！咬滿一圈才算你的')
     else if (this.auto && near) this.say(`走過去咬${near.d.name}……`)
@@ -101,7 +102,7 @@ export class House extends Shell {
     else if (left < 12) this.say('主人快回來了！')
     else if (near.in) this.say(near.lv ? `按住「咬」，把${near.d.name}咬得更爛` : `按住「咬」，咬${near.d.name}`)
     else this.say(sv.crumbs.length && Math.floor(t / 3) % 2 ? '臉上有碎屑！碰別的狗就能蹭過去' : '按住「咬」，狗會自己過去')
-    const kn = keys && t - (this.knock ?? -9) < 0.9; cls(this.alarm, 'on', !!here || !!sh || kn); if (kn) { css(this.alarm, 'top', '34%'); text(this.alarm, '咚咚！') } cls(this.alarm, 'live', sh ? sh.heard : here && cam.state === 'on'); if (sh) text(this.alarm, sh.heard ? '嘴巴沒停！' : '不准咬！'); else if (here) text(this.alarm, cam.state === 'warn' ? '裝乖！' : '不准動！')
+    const kn = !sh && !here && t - (this.knock ?? -9) < 0.9; cls(this.alarm, 'on', !!here || !!sh || kn); if (kn) { css(this.alarm, 'top', '34%'); text(this.alarm, '咚咚！') } cls(this.alarm, 'live', sh ? sh.heard : here && cam.state === 'on'); if (sh) text(this.alarm, sh.heard ? '嘴巴沒停！' : '不准咬！'); else if (here) text(this.alarm, cam.state === 'warn' ? '裝乖！' : '不准動！')
     cls(this.biteB, 'ready', !!near && !here && !sh); cls(this.biteB, 'hide', keys)
     const pts = hs.objects.reduce((a, o) => a + (o.owner === me.id && o.level ? RULES.points[o.level - 1] : 0), 0)
     if (this._pts !== pts) { if (this._pts != null) { this.treat.parentNode.classList.remove('bump'); void this.treat.offsetWidth; this.treat.parentNode.classList.add('bump') } this._pts = pts; this.treat.textContent = pts }
@@ -125,6 +126,7 @@ export class House extends Shell {
       css(this.alarm, 'top', Math.round(H * (tall && me.room !== 0 ? 0.74 : 0.05)) + 'px'); cls(this.alarm, 'on', !shout || sh.heard); cls(this.alarm, 'long', sh.heard) } else cls(this.alarm, 'long', false)
     if (here && !sh) { const q = H > w * 1.02 ? rs[me.room === 1 ? 0 : 1] : null; css(this.alarm, 'top', Math.round(q ? q.y + q.h * 0.28 : rs[0].y + rs[0].h * 0.08) + 'px')
       ctx.save(); const r = rs[me.room], on = cam.state === 'on' || Math.floor(t * 9) % 2; ctx.strokeStyle = on ? '#e23b3b' : '#ffcf24'; ctx.lineWidth = 10; ctx.strokeRect(r.x + 5, r.y + 5, r.w - 10, r.h - 10); ctx.restore() }
+    if (keys && left < 1.6) { const P = id => v.players.find(q => q.id === id).dog; drawBehindDoor(ctx, w, H, { t, open: clamp((1.2 - left) / 1.2), knock: clamp(1 - (t - (this.knock ?? -9)) / 0.7), dog: P(me.id), others: hs.dogs.filter(d => d.id !== me.id).map(d => P(d.id)), crumbs: sv.crumbs, objects: hs.objects.filter(o => o.level) }); cls(this.el, 'door', true); return }
     const r = rs[me.room], mp = pos(me.room, me.x, me.y, r.w, r.h)
     // 剛開場用大箭頭指出自己
     if (arrow) { const y = r.y + mp.py - 100 * mp.scale - 22 + Math.sin(t * 9) * 5; ctx.save(); ctx.translate(clamp(r.x + mp.px, 60, w - 60), Math.max(40, y - 14)); fatText(ctx, '這隻是你', 0, -16, 24, { fill: '#ffcf24', wobble: 0.4 }); ctx.fillStyle = '#ffcf24'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-10, 7); ctx.lineTo(10, 7); ctx.lineTo(0, 21); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore() }
@@ -159,12 +161,12 @@ function ring(ctx, x, y, o, t, me, k = 1) {
   ctx.fillStyle = '#fff8ea'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill(); ctx.stroke()
   ctx.strokeStyle = '#d8cdb8'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.stroke()
   if (o.level < 3 && o.prog > 0) { ctx.strokeStyle = '#e23b3b'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(x, y, R, -Math.PI / 2, -Math.PI / 2 + o.prog * Math.PI * 2); ctx.stroke() }
-  ctx.font = `900 15px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#2a2025'; ctx.fillText(o.level >= 3 ? '滿' : `${(mine ? o.level : 0) + 1}級`, x, y + 1)
-  if (mine) for (let i = 0; i < o.level; i++) { ctx.beginPath(); ctx.arc(x + (i - (o.level - 1) / 2) * 11, y + 27, 4.4, 0, 7); ctx.fillStyle = '#e23b3b'; ctx.strokeStyle = '#2a2025'; ctx.lineWidth = 2; ctx.fill(); ctx.stroke() }
+  // 圈裡寫「咬滿這一圈值幾塊」
+  drawTreat(ctx, x, y - 8, 7.5, -0.3); ctx.font = `900 14px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#2a2025'; ctx.fillText(`${RULES.points[Math.min(2, mine ? o.level : 0)]} 塊`, x, y + 7)
   ctx.restore(); void t
 }
 function token(ctx, x, y, own, level, t, mine) {
   const s = 30; ctx.save(); badge(ctx, own ? own.dog : 'cat', x, y, s * 1.1, mine ? '#ffcf24' : '#fff8ea'); ctx.fillStyle = '#e23b3b'; ctx.strokeStyle = '#2a2025'
-  for (let i = 0; i < level; i++) { ctx.beginPath(); ctx.arc(x + (i - (level - 1) / 2) * 9, y + s * 0.62, 3.6, 0, 7); ctx.fillStyle = '#e23b3b'; ctx.fill(); ctx.lineWidth = 1.8; ctx.stroke() }
+  const n = RULES.points[level - 1], py = y + s * 0.72; ctx.fillStyle = '#fff8ea'; ctx.lineWidth = 2; ctx.beginPath(); ctx.rect(x - 16, py - 8, 32, 16); ctx.fill(); ctx.stroke(); drawTreat(ctx, x - 6, py, 5, -0.3); ctx.fillStyle = '#2a2025'; ctx.font = `900 13px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(n, x + 9, py + 0.5)
   ctx.restore()
 }

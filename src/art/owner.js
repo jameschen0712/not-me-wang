@@ -28,6 +28,13 @@ export function drawOwnerHand(ctx, cx, cy, size, o = {}) {
       for (const [x, y] of [[36, -34], [38, -46], [38, -58]]) limb(ctx, [[x - 26, y + 1], [x - 8, y + 5], [x + 3, y]], [7, 7.4, 7], { fill: SK, w: 3.8, open: true });
       finger(ctx, [[-12, -70], [-26, -36], [-5, -4]], 10.4); nail(ctx, -7, -9, 5, 0.7);
       line(ctx, [[-22, -42], [-17, -39]], 2.6);
+    } else if (pose === 'knock') { // 敲門的拳頭：從右下伸進來，(cx,cy) 是指節敲到的點。k 0..1＝離門多近（1 是敲到）
+      const k = clamp(o.k ?? 1); ctx.translate((1 - k) * 46, (1 - k) * 34); ctx.rotate(0.62 + (1 - k) * 0.12); ctx.scale(-1, 1);
+      sleeve(ctx, -96, 4, 31, reach);
+      shape(ctx, [[-98, -22], [-74, -32], [-40, -34], [-16, -24], [-8, 0], [-16, 26], [-44, 34], [-78, 32], [-98, 24]], { fill: SK, w: 5, in: c => blob(c, [[-104, 14], [-60, 18], [-6, 10], [-6, 44], [-104, 44]], SS) });
+      for (const y of [-22, -7, 8, 22]) limb(ctx, [[-44, y], [-20, y - 2], [-8, y + 1]], [7.6, 8.8, 7.4], { fill: SK, w: 3.8, open: true });
+      limb(ctx, [[-76, -20], [-54, -16], [-38, 2]], [11.4, 10.4, 9], { fill: SK, w: 4.4, open: true }); nail(ctx, -40, 0, 4.8, 0.9);
+      if (k > 0.8) for (const a of [-0.9, -0.3, 0.3, 0.9]) line(ctx, [[8 + Math.cos(a) * 8, Math.sin(a) * 34], [8 + Math.cos(a) * 26, Math.sin(a) * 54]], 5.4);
     } else if (pose === 'stop') {
       ctx.rotate(Math.sin(t * 3) * 0.04);
       ctx.save(); ctx.translate(0, 0); ctx.rotate(-Math.PI / 2); sleeve(ctx, -84, 2, 32, reach); ctx.restore();

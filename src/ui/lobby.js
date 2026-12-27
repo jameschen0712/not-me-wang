@@ -19,22 +19,23 @@ export class Lobby {
     this.meter = h('i'); this.micT = h('p', { class: 'mic-t' })
     this.count = h('p', { class: 'count' }); this.list = h('div', { class: 'plist' })
     this.startB = btn('開始', () => this.start(), { cls: 'big yellow', t: 'start', sfx: 'bell', guard: true })
-    this.modeB = [['full', '完整版', '拆家＋審問'], ['quick', '只玩審問', '比較短']].map(([k, a, b]) => {
+    this.modeB = [['quick', '快玩', '約 7 分鐘'], ['full', '完整版', '約 10 分鐘']].map(([k, a, b]) => {
       const x = h('button', { type: 'button', class: 'seg-b', 'data-t': 'mode-' + k, onclick: () => { sfx('tap'); host ? s.set('mode', k) : toast('只有房主可以改玩法') } }, h('b', null, a), h('small', null, b)); return [k, x]
     })
-    this.tog = h('button', { type: 'button', class: 'switch', role: 'switch', 'data-t': 'together', onclick: () => { sfx('tap'); host ? s.set('together', !s.lobby.together) : toast('只有房主可以改') } }, h('i'), h('span', null, h('b', null, '我們坐在一起'), h('small', null, '手機不再播朋友對麥克風叫的聲音')))
+    // 坐在一起：偷咬的手機不出聲（不然主人聽得出是誰），朋友對麥克風叫的聲音也不重播
+    this.sitB = [[true, '坐在一起'], [false, '各自在家']].map(([k, a]) => [k, h('button', { type: 'button', class: 'seg-b', 'data-t': 'sit-' + (k ? 'together' : 'apart'), onclick: () => { sfx('tap'); host ? s.set('together', k) : toast('只有房主可以改') } }, h('b', null, a))]); this.sitT = h('p', { class: 'sit-t' })
+    this.tog = h('div', { class: 'sit' }, h('div', { class: 'seg', role: 'group', 'aria-label': '怎麼玩' }, this.sitB.map(x => x[1])), this.sitT)
     const top = this.solo
       ? h('header', { class: 'lob-top solo' }, h('h1', null, '自己先試玩'), h('p', null, '電腦會當你的狗友和主人'))
       : h('header', { class: 'lob-top' }, h('div', { class: 'room' }, h('span', null, '房號'), h('strong', { class: 'code', 'data-t': 'code' }, s.lobby.code || s.code)),
-        h('div', { class: 'inv' }, btn('複製邀請連結', () => this.copy(), { cls: 'white', t: 'copy', icon: 'link' }), btn('QR code', () => this.qr(), { cls: 'white', t: 'qr' })))
+        this.tog, h('div', { class: 'inv' }, btn('複製邀請連結', () => this.copy(), { cls: 'white', t: 'copy', icon: 'link' }), btn('QR code', () => this.qr(), { cls: 'white', t: 'qr' })))
     this.el = h('div', { class: 'lobby' + (this.solo ? ' is-solo' : '') },
       h('div', { class: 'lob-bar' }, btn('離開', () => app.leaveAsk(), { cls: 'mini ghost', t: 'leave' }), btn('', () => app.settings(), { cls: 'gear', aria: '設定', icon: 'settings', t: 'gear' })),
       h('div', { class: 'lob-main' }, top,
         h('section', { class: 'sec pick-dog' }, h('h2', null, '選你的狗'), h('div', { class: 'dogs' }, this.dogs.map(x => x.b)), this.trait,
           h('div', { class: 'mic-row' }, this.micB, h('div', { class: 'meter', 'aria-hidden': 'true' }, this.meter)), this.micT,
           /iP(hone|ad|od)/.test(navigator.userAgent) ? h('p', { class: 'mic-t mute' }, '沒有聲音的話，看一下 iPhone 側邊的靜音鍵') : null),
-        h('section', { class: 'sec who' }, h('h2', null, this.count), this.list),
-        this.solo ? null : h('section', { class: 'sec how' }, this.tog)),
+        h('section', { class: 'sec who' }, h('h2', null, this.count), this.list)),
       h('footer', { class: 'lob-foot' }, h('div', { class: 'seg', role: 'group', 'aria-label': '玩法' }, this.modeB.map(x => x[1])), this.startB))
     this.lobby(s.lobby)
   }
@@ -78,7 +79,8 @@ export class Lobby {
       p.bot && s.host ? h('button', { type: 'button', class: 'x', 'aria-label': `移除${p.name}`, 'data-t': 'rmbot', onclick: () => { sfx('drop'); s.removeBot(p.id) } }, '移除') : null)),
     canBot ? h('button', { type: 'button', class: 'pl add', 'data-t': 'addbot', onclick: () => { sfx('grab'); s.addBot() } }, '補一個電腦玩家') : null)
     for (const [k, b] of this.modeB) { cls(b, 'on', L.mode === k); b.setAttribute('aria-pressed', String(L.mode === k)) }
-    cls(this.tog, 'on', L.together); this.tog.setAttribute('aria-checked', String(!!L.together))
+    for (const [k, b] of this.sitB) { const on = !!L.together === k; cls(b, 'on', on); cls(b, 'fixed', !s.host); b.setAttribute('aria-pressed', String(on)) }
+    text(this.sitT, L.together ? '偷咬東西時手機不會出聲，只會震動' : '每支手機都會播出所有聲音')
     const lb = this.startB.querySelector('.lb')
     if (s.host) { text(lb, need > 0 ? `還差 ${need} 人，補電腦開始` : '開始'); this.startB.disabled = false }
     else { text(lb, L.playing ? '這場結束就換你加入' : '等房主按開始'); this.startB.disabled = true }

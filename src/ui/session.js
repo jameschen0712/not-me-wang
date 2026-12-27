@@ -3,6 +3,7 @@
 import { Game, hostRoom, joinRoom } from './deps.js'
 import { DOGS, RULES } from '../data.js'
 import { store } from './dom.js'
+import { GAVEL } from './gavel.js'
 import { createArbiter, createQuota } from '../net/crosstalk.js'
 
 const BOT_NAMES = ['阿福', '來旺', '小虎', '多多', '旺財', '肉包', '布丁']
@@ -34,7 +35,7 @@ function ticker(ms, fn) {
 export class HostSession extends Base {
   constructor({ name, dog, online }) {
     super(); this.host = true; this.arb = createArbiter(); this.quota = createQuota(); this.online = online; this.me = 'p0'; this.game = null; this.speed = 1; this.sent = {}; this.nb = 0
-    this.lobby = { code: null, solo: !online, hostId: 'p0', mode: store.get('mode', 'full'), together: false, playing: false,
+    this.lobby = { code: null, solo: !online, hostId: 'p0', mode: store.get('mode2', 'quick'), together: online, playing: false,
       players: [{ id: 'p0', name: cleanName(name), dog: dog || 'yuan', bot: false, mic: false, on: true }] }
   }
   async open() {
@@ -102,7 +103,7 @@ export class HostSession extends Base {
   pickDog(dog) { this.setDog(this.me, dog) }
   setMic(pid, on) { const p = this.player(pid); if (!p) return; p.mic = on; this.game && this.game.setMic && this.game.setMic(pid, on); this.sync() }
   mic(on) { this.setMic(this.me, on) }
-  set(k, v) { this.lobby[k] = v; if (k === 'mode') store.set('mode', v); this.sync() }
+  set(k, v) { this.lobby[k] = v; if (k === 'mode') store.set('mode2', v); this.sync() }
   addBot(quiet) {
     const L = this.lobby; if (L.players.length >= RULES.maxPlayers) return
     const name = BOT_NAMES.find(n => !L.players.some(p => p.name === n)) || '小白'
@@ -121,8 +122,8 @@ export class HostSession extends Base {
     // 試玩的第一局讓電腦當主人；多人的第一場隨機抽
     if (!L.players.some(p => p.id === firstOwner)) { const c = L.solo ? L.players.filter(p => p.bot) : L.players; firstOwner = (c.length ? c : L.players)[Math.floor(Math.random() * (c.length || L.players.length))].id }
     this.stopLoop && this.stopLoop()
-    this.game = new Game({ mode: L.mode, seed: seed ?? Math.floor(Math.random() * 2 ** 31), players: L.players.map(p => ({ id: p.id, name: p.name, dog: p.dog, bot: p.bot, mic: p.mic })), firstOwner })
-    L.playing = true; this.sent = {}; this.sync(); this.emit('start')
+    this.game = new Game({ mode: L.mode, seed: seed ?? Math.floor(Math.random() * 2 ** 31), players: L.players.map(p => ({ id: p.id, name: p.name, dog: p.dog, bot: p.bot, mic: p.mic })), firstOwner, easyFirst: L.solo })
+    L.playing = true; this.wait = 0; this.was = null; this.sent = {}; this.sync(); this.emit('start')
     this.last = performance.now(); this.acc = 0; this.stopLoop = ticker(33, () => this.loop()); this.loop()
   }
   again() {
@@ -137,7 +138,10 @@ export class HostSession extends Base {
     const now = performance.now()
     // 切到背景時節拍會變慢，用時間差補；手機整個睡著時最多補 3 秒，等於幫大家按暫停
     const dt = Math.min(3, (now - this.last) / 1000) * this.speed; this.last = now
-    if (dt > 0) g.tick(dt)
+    // 剛判決：停一下讓每支手機敲木槌，真相才從頭開始播
+    const gavel = () => { if (this.was === 'interrogate' && g.phase === 'truth' && g.truth && g.truth.items.length) this.wait = GAVEL; this.was = g.phase }
+    gavel()   // 主人按下判決時就換階段了，不是在 tick 裡，所以前後都要看
+    if (this.wait > 0) this.wait -= dt; else if (dt > 0) { g.tick(dt); gavel() }
     this.take(g.viewFor(this.me), g.drainEvents(this.me))
     this.acc += dt / this.speed
     const slow = this.view.phase === 'truth' || this.view.phase === 'score' || this.view.phase === 'final'
@@ -155,6 +159,8 @@ export class HostSession extends Base {
     const once = (box, key, tag) => { if (!box || !box[key]) return; const id = tag; if (s[key] === id) box[key] = { same: id }; else { s[key] = id; box[key] = { ...box[key], tag: id } } }
     once(v, 'truth', 't' + v.round)
     if (v.office) once(v.office, 'photo', 'p' + v.round); if (v.court) once(v.court, 'photo', 'p' + v.round)
+    const got = s.pics || (s.pics = {})   // 照片：每張只送一次
+    for (const box of [v.office, v.court]) if (box && Array.isArray(box.photos)) box.photos = box.photos.map((p, i) => { const id = `p${v.round}.${i}`; if (got[id]) return { same: id }; got[id] = 1; return { ...p, tag: id } })
     return v
   }
   close() { clearTimeout(this.arbT); this.stopLoop && this.stopLoop(); this.net && this.net.close(); this.net = null; this.game = null }
@@ -178,6 +184,7 @@ export class GuestSession extends Base {
   }
   fill(v) {
     const back = (box, key) => { if (!box || !box[key]) return; if (box[key].same) box[key] = this.cache[box[key].same] || null; else if (box[key].tag) this.cache[box[key].tag] = box[key] }
+    for (const box of [v.office, v.court]) if (box && box.photos) { box.photos.forEach((_, i) => back(box.photos, i)); box.photos = box.photos.filter(Boolean) }
     back(v, 'truth'); back(v.office, 'photo'); back(v.court, 'photo')
   }
   put(m) { try { this.net && this.net.send(m) } catch { /* 斷線中 */ } }

@@ -18,3 +18,6 @@ export { drawPostcard, POSTCARD_URL } from './postcard.js';
 export { drawHomeScene } from './home-scene.js';
 // 第六批
 export { drawCeremony, CEREMONY } from './ceremony.js';
+// 第七批
+export { drawWindow, windowPane } from './window.js';
+export { drawCatMess, drawBehindDoor } from './door.js';

@@ -29,7 +29,7 @@ export function drawDogRear(ctx, dogId, cx, cy, size, o = {}) {
     const shake = limp ? 0 : 0.35 + wild * 1.6 + (force > 1 ? 0.35 : 0);
     ctx.translate(0, 93); ctx.scale(FIT, FIT); ctx.translate(Math.sin(t * 51) * shake + v * 5, 0); ctx.rotate(v * LEAN); ctx.scale(1 + wild * 0.03, 1 - wild * 0.05 + Math.sin(t * 2.6) * 0.008); ctx.translate(0, -93);
     shadow(ctx, 66 * BW[id]);
-    headPart(ctx, id, S, t, v, wild, cone, o.peek);
+    headPart(ctx, id, S, t, v, wild, cone, o.peek, o.side);
     foot(ctx, id, S, -1, Math.max(0, v - 0.35) * 13); foot(ctx, id, S, 1, Math.max(0, -v - 0.35) * 13);
     layer(ctx, 'rear' + id, -98, -44, 196, 142, c => rump(c, id, S));
     // 屁股臉紅＋夾緊的線
@@ -97,12 +97,13 @@ function tail(ctx, id, S, t, v, wild, limp) {
 }
 
 // 後腦勺 ↔ 回頭偷看。尾巴失控時一定回頭；平常每幾秒瞄一眼
-function headPart(ctx, id, S, t, v, wild, cone, force) {
+function headPart(ctx, id, S, t, v, wild, cone, force, want) {
   const c = (t + id.length) % 5.4, auto = c < 0.22 ? c / 0.22 : c < 1.7 ? 1 : c < 1.92 ? (1.92 - c) / 0.22 : 0;
   const k = clamp(force != null ? +force : Math.max(auto, clamp((wild - 0.62) * 9))), face = k > 0.5;
-  const side = v > 0.08 ? -1 : v < -0.08 ? 1 : Math.sin(t * 0.58) > 0 ? 1 : -1, sc = { yuan: 0.7, mochi: 0.62, awoo: 0.68, chili: 0.62, sugar: 0.68, dou: 0.66 }[id] * (S.fs || 1);
+  const side = want || (Math.sin(t * 0.58) > 0 ? 1 : -1), // 不跟著尾巴換邊，頭才不會左右亂跳
+    sc = { yuan: 0.7, mochi: 0.62, awoo: 0.68, chili: 0.62, sugar: 0.68, dou: 0.66 }[id] * (S.fs || 1);
   ctx.save(); ctx.translate(side * k * 42, -37 - k * 4 + (id === 'dou' ? 4 : 0) + Math.sin(t * 2.6) * 0.8);
-  ctx.rotate(side * k * 0.16); ctx.scale(sc * Math.max(0.12, Math.abs(Math.cos(k * Math.PI))), sc);
+  ctx.rotate(side * k * 0.16); ctx.scale(sc * (0.6 + 0.4 * Math.abs(Math.cos(k * Math.PI))), sc);
   if (face) {
     const m = wild > 0.62 ? MOOD.shock : { ...MOOD.away, turn: -side * 7 };
     if (cone) { ctx.save(); ctx.scale(0.86, 0.86); coneBack(ctx, t); ctx.restore(); ctx.scale(0.86, 0.86); }

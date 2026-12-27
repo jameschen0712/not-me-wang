@@ -3,7 +3,7 @@ import os
 from playwright.sync_api import sync_playwright
 BASE = 'http://localhost:8282/?peer=localhost:9292&test=1'
 OUT = os.environ.get('UI_OUT', '/tmp/ui'); os.makedirs(OUT, exist_ok=True)
-SIZES = {'phone': (390, 844), 'small': (360, 640), 'pc': (1440, 900), 'land': (844, 390)}
+SIZES = {'phone': (390, 844), 'small': (360, 640), 'pc': (1440, 900), 'land': (844, 390), 'se': (667, 375)}
 
 class Rig:
     def __enter__(self):

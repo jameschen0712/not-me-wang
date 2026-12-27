@@ -19,7 +19,7 @@ export function newCat(rng, players, total, mode) {
   const first = mode === 'quick' ? 2.6 : RULES.catQuiet - 1;
   return {
     room: rng.int(3), x: rng.range(20, 80), y: rng.range(8, 26), dir: 1, act: 'sit',
-    ...planCat(rng, players, total, first, total - (mode === 'quick' ? 3 : 10)), broken: 0,
+    ...planCat(rng, players, total, first, total - (mode === 'quick' ? 3 : 7)), broken: 0,
     hold: 0, job: null, goal: null, rest: rng.range(1, 3),
   };
 }

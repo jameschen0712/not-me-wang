@@ -14,6 +14,7 @@ export const MOOD = {
   smug:     { p: 0.5, lid: 0.46, lb: 0.14, brow: 0.12, by: 1, lx: 0.55, ly: 0.05, tilt: -0.1, ear: 0.1, mouth: 'smirk', lift: 1 },
   busted:   { p: 0.2, grow: 1.26, brow: -0.3, by: -10, ear: 0.9, mouth: 'hold', sweat: 1 }, // 嘴裡還咬著東西，被當場看到
   proud:    { shut: 'joy', proud: 1, brow: 0.12, by: -7, tilt: -0.13, ear: 0.55, mouth: 'grin' }, // 贏了：笑到眼睛不見。連冤冤都不裝了
+  evil:     { p: 0.44, lid: 0.42, la: 0.3, lb: 0.1, proud: 1, brow: 0.5, by: 3, lx: 0.45, tilt: -0.12, ear: 0.2, mouth: 'grin' }, // 騙成功的奸笑
   grudge:   { p: 0.5, lid: 0.34, la: 0.34, brow: 0.42, by: 4, tilt: 0.07, ear: -0.3, mouth: 'puff' }, // 不服氣：鼓著臉瞪人
   sleep:    { shut: 'sleep', brow: -0.12, by: 5, tilt: 0.1, ear: -0.6, mouth: 'sleep', zzz: 1 },
 };
@@ -356,7 +357,7 @@ function eyes(ctx, id, S, m, a) {
       // 眼皮：沿眼框切一塊
       let lid = Math.max(m.lid || 0, S.cool && !m.shine && m.mouth !== 'gape' && m.mouth !== 'hold' ? 0.36 : 0);
       let la = m.la || 0;
-      if (S.wrong && m.mouth !== 'gape' && m.mouth !== 'hold') { lid = Math.max(lid * 0.85, m.shine && !m.tears ? 0.1 : 0.2); la = la > 0 ? 0.12 : -0.36; }
+      if (S.wrong && !m.proud && m.mouth !== 'gape' && m.mouth !== 'hold') { lid = Math.max(lid * 0.85, m.shine && !m.tears ? 0.1 : 0.2); la = la > 0 ? 0.12 : -0.36; }
       if (lid > 0.02) lidCut(ctx, x, y, rx, ry, lid, la * -s, lidColor(id, S, s), false);
       const lb = Math.max(m.lb || 0, m.tears ? 0.14 : 0);
       if (lb) lidCut(ctx, x, y, rx, ry, lb, 0, lidColor(id, S, s), true);
@@ -366,7 +367,7 @@ function eyes(ctx, id, S, m, a) {
     // 眉毛
     const B = S.brow, lift = m.lift ? (s > 0 ? -9 : 3) : 0;
     let ang = m.brow || 0;
-    if (B.fix && m.proud) ang = 0.2; else if (B.fix) ang = Math.min(B.fix + (ang > 0 ? 0.1 : ang * 0.35), -0.3); // 冤冤：再兇也是八字眉
+    if (B.fix && m.proud) ang = m.shut ? 0.2 : 0.42; else if (B.fix) ang = Math.min(B.fix + (ang > 0 ? 0.1 : ang * 0.35), -0.3); // 冤冤：再兇也是八字眉
     if (bark && !B.fix) ang = lerp(ang, S.cool ? 0.1 : 0.4, bark);
     const gy = (g - 1) * E.ry, y0 = B.y + (m.by || 0) * (B.fix ? 0.7 : 1) - gy * 0.8 + lift - bark * 6, x0 = s * (E.x + 1);
     const c = Math.cos(ang), n = Math.sin(ang), L = B.len / 2;
@@ -534,7 +535,7 @@ export function crumbBits(ctx, crumbs, my, S, open = 0) {
 
 function effects(ctx, S, m, a) {
   const { t, bark } = a;
-  if (S.wrong && !m.tears && !m.shut && !bark) { const q = Math.sin(t * 1.9) * 0.8; drop(ctx, S.eye.x + 11, S.eye.y + 17 + q, 5.6, -0.12); } // 永遠掛著的那一滴
+  if (S.wrong && !m.tears && !m.shut && !m.proud && !bark) { const q = Math.sin(t * 1.9) * 0.8; drop(ctx, S.eye.x + 11, S.eye.y + 17 + q, 5.6, -0.12); } // 永遠掛著的那一滴
   if (m.tears) for (const s of [-1, 1]) { const p = (t * 0.7 + (s > 0 ? 0.45 : 0)) % 1; drop(ctx, s * (S.eye.x + 5), S.eye.y + 16 + p * 34, 5.4 * (0.6 + p * 0.6)); }
   if (m.sweat) sweatDrops(ctx, t, m.sweat, 52, -30);
   if (m.steam) for (const s of [-1, 1]) { const p = (t * 1.3 + (s > 0 ? 0.5 : 0)) % 1; ctx.save(); ctx.globalAlpha *= 1 - p * 0.8; const x = s * (S.nr + 12 + p * 24), y = S.my - 6 + p * 5, r = 4 + p * 7; shape(ctx, cloud(x, y, r * 1.2, r, 5, 2, 0.3), { raw: true, fill: '#fff', w: 2.6 }); ctx.restore(); }

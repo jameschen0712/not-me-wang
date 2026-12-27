@@ -8,7 +8,7 @@ export function newStats() {
     cleanRounds: 0,               // 當狗卻一口都沒咬的局數
     escaped: 0, kept: 0, best: 0, // 有咬卻沒被抓的局數、因此留住的點心、單局最多留住幾塊
     caught: 0, lost: 0,           // 被抓的局數、被沒收的點心
-    framed: 0, pointedAt: 0,      // 不是牠咬的卻判給牠幾件、被別的狗指幾次
+    framed: 0, believed: 0, tricked: 0, pointedAt: 0,      // 不是牠咬的卻判給牠幾件、被別的狗指幾次
     snitch: 0, lies: 0, blameCat: 0, // 指出真兇、指錯人、明明是狗做的卻推給貓，各幾次
     guiltyTail: 0, guiltyAsks: 0, // 被問到自己做的事時，尾巴平均晃多大
     rubs: 0, gotRub: 0, taken: 0, // 蹭給別人、被別人蹭、想咬的被搶走，各幾次
@@ -23,8 +23,10 @@ const favOf = s => Object.entries(s.fav).sort((a, b) => b[1] - a[1])[0];
 
 // [頭銜, 稀罕程度, 比大小用的數值（0 或 null＝不夠格）, 說明]
 export const TITLES = [
-  ['最會裝無辜', 1.0, s => s.escaped >= 2 ? s.kept : 0, s => `咬了 ${s.escaped} 局都沒人發現，默默吞下 ${s.kept} 塊點心`],
+  ['最會裝無辜', 1.0, s => s.escaped >= 2 ? s.escaped : 0, s => `有 ${s.escaped} 局咬了東西都沒人發現，還跟著大家搖頭`],
   ['一夜致富', 1.0, s => s.best >= 4 ? s.best : 0, s => `單單一局就偷渡 ${s.best} 塊點心，嘴角還沒擦`],
+  ['主人的軍師', 1.1, s => s.believed >= 3 ? s.believed : 0, s => `牠指誰主人就信誰，靠一張嘴賺了 ${s.believed} 塊`],
+  ['騙術大師', 1.2, s => s.tricked >= 2 ? s.tricked : 0, s => `隨口亂指，主人居然信了 ${s.tricked} 次`],
   ['告密王', 1.1, s => s.snitch >= 2 ? s.snitch : 0, s => `主人才剛問完，牠就把真兇供出來，前後 ${s.snitch} 次`],
   ['尾巴最誠實', 1.05, s => s.guiltyAsks && tail(s) > 0.42 ? tail(s) : 0, s => `嘴巴說沒有，尾巴晃到 ${Math.round(tail(s) * 100)}%，全招了`],
   ['金獎影帝', 1.5, s => s.guiltyAsks && tail(s) < 0.3 ? 1 - tail(s) : 0, s => `明明就是牠咬的，尾巴只晃 ${Math.round(tail(s) * 100)}%，鎮定得可怕`],
@@ -46,7 +48,7 @@ export const TITLES = [
   ['名偵探', 1.2, s => s.ownHits >= 2 && s.ownHits / s.ownItems >= 0.6 ? s.ownHits / s.ownItems : 0, s => `當主人時狗咬了 ${s.ownItems} 件，牠判中 ${s.ownHits} 件`],
   ['最好騙的主人', 1.2, s => s.ownBlank ? s.ownItems : 0, s => `家裡被狗咬壞 ${s.ownItems} 件，牠一件都沒判中`],
   ['處長的黑粉', 1.3, s => s.ownCat >= 2 ? s.ownCat : 0, s => `當主人時，把狗做的 ${s.ownCat} 件算到處長頭上`],
-  ['點心搬運工', 1.0, s => s.caught >= 2 ? s.lost : 0, s => `辛苦咬來 ${s.lost} 塊點心，全部幫主人搬回去`],
+  ['點心搬運工', 1.0, s => s.lost >= 3 ? s.lost : 0, s => `辛苦咬來的點心，有 ${s.lost} 塊是幫主人搬的`],
   ['社區廣播電台', 0.7, s => s.barks >= 10 ? s.barks : 0, s => `整場叫了 ${s.barks} 聲，里長要來關心了`],
   ['真的沒做', 0.85, s => s.cleanRounds, s => `有 ${s.cleanRounds} 局一口都沒咬，講了也沒人信`],
 ];

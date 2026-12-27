@@ -1,41 +1,85 @@
 // 每局計分與最終結果
 import { h, btn, canvas, begin, Layer, clamp, back, clear, text, toast, sheet, closeSheet, cls } from './dom.js'
 import { Shell } from './shell.js'
-import { dogById } from '../data.js'
+import { dogById, RULES } from '../data.js'
 import { drawLogo, drawCeremony } from './deps.js'
 import { heightWall } from './wall.js'
-import { fatText, label, FONT } from './type.js'
-import { drawTreat, badge, head } from './bits.js'
+import { fatText, label, FONT, rr } from './type.js'
+import { badge, head, tie } from './bits.js'
 import { sfx } from './sfx.js'
-import { openPostcard } from './postcard.js'
+import { openPostcard, roundOf, cardData } from './postcard.js'
+import { drawPostcard } from '../art/index.js'
+
+const INK = '#2a2025', LIE = RULES.believed?.lie ?? 2
+
+const CSS = `.sc-f { position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-content: center; gap: 14px; padding: 10px calc(14px + var(--sr)) calc(14px + var(--sb)) calc(14px + var(--sl)); border-top: 5px solid var(--ink); background: var(--green-d); }
+.sc-f.solo { grid-template-columns: minmax(0, 480px); }
+.sc-card { position: relative; padding: 0; border: 4px solid var(--ink); background: #2f7d63; height: clamp(120px, 25vh, 250px); aspect-ratio: 4 / 5; cursor: pointer; transform: rotate(-2.5deg); box-shadow: 4px 5px 0 rgba(28, 20, 26, .5); animation: sc-in .35s .5s cubic-bezier(.2, 1.5, .5, 1) both; }
+.sc-card img { display: block; width: 100%; height: 100%; }
+.sc-r { display: grid; gap: 10px; min-width: 0; } .sc-r p { color: #fff; font-weight: 800; font-size: 16px; line-height: 1.35; } .sc-r .btn { width: 100%; }
+@keyframes sc-in { from { transform: rotate(9deg) scale(.4); opacity: 0; } }
+@media (min-aspect-ratio: 1/1) { .sc-f { left: auto; top: 0; width: min(36%, 380px); grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: center; gap: 18px; border-top: 0; border-left: 6px solid var(--ink); padding: 14px calc(18px + var(--sr)) calc(14px + var(--sb)) 18px; } .sc-card { height: min(48vh, 420px); } .sc-f.solo { grid-template-columns: minmax(0, 1fr); } .sc-r { width: 100%; text-align: center; } }
+@media (min-aspect-ratio: 1/1) and (max-height: 430px) { .sc-f { width: 240px; gap: 8px; padding: 8px 12px; } .sc-card { height: 176px; } .sc-r { gap: 6px; } .sc-r p { font-size: 14px; } }`
+const CHIP = { kept: ['#2f7d63', '#fffef8'], lost: ['#e23b3b', '#fffef8'], plus: ['#ffcf24', '#2a2025'], trick: ['#8a3fa8', '#fffef8'], sad: ['#2f74d0', '#fffef8'], none: ['#d8cdbb', '#5b463c'] }
 
 export class Score extends Shell {
-  constructor(app) { super(app, 'score'); this.s = app.session; this.cv = canvas('full'); this.wall = new Layer((c, w, H) => heightWall(c, w, H, { num: false, floor: 0.94 })); this.go = btn('下一局', () => { this.s.send({ t: 'ready' }); this.rdy = true }, { cls: 'big yellow', t: 'ready', guard: true }); this.stage.append(this.cv, h('div', { class: 'score-f' }, btn('存下名場面', () => openPostcard(app), { cls: 'white', t: 'postcard', icon: 'camera' }), this.go)) }
+  constructor(app) {
+    super(app, 'score'); this.s = app.session; this.cv = canvas('full'); this.wall = new Layer((c, w, H) => heightWall(c, w, H, { num: false, floor: 0.985 }))
+    this.go = btn('下一局', () => { this.s.send({ t: 'ready' }); this.rdy = true }, { cls: 'big yellow', t: 'ready', guard: true })
+    // 名場面卡直接亮出來，點了放大、可以傳
+    this.tip = h('p', null, '本局名場面，點一下傳給朋友'); this.card = h('button', { type: 'button', class: 'sc-card', 'data-t': 'postcard', 'aria-label': '看本局名場面', onclick: () => openPostcard(app) }); this.foot = h('div', { class: 'sc-f solo' }, h('div', { class: 'sc-r' }, this.go)); this.stage.append(h('style', null, CSS), this.cv, this.foot)
+    setTimeout(() => this.thumb(), 60)
+  }
+  thumb() {
+    const r = roundOf(this.s), data = r && r.truth && r.truth.items.length ? cardData(r) : null; if (!data) return
+    const c = document.createElement('canvas'); c.width = 432; c.height = 540; try { drawPostcard(c.getContext('2d'), 432, 540, data) } catch (e) { console.error(e); return }
+    this.card.append(h('img', { src: c.toDataURL('image/png'), alt: '' })); this.foot.classList.remove('solo'); this.foot.prepend(this.card); this.go.before(this.tip)
+  }
+  // 這局每一塊點心怎麼來的
+  why(v, r) {
+    const T = this.s.lastTruth, q = T && T.results.find(x => x.id === r.id)
+    if (r.id === v.ownerId) { const n = T ? T.seized ?? T.ownerGain : r.gain; return [n ? ['kept', `沒收到 ${n}`] : ['none', '一塊都沒收到']] }
+    if (!q) return []
+    const tr = (q.tricked || 0) * LIE, bel = (q.believed || 0) - tr   // 引擎：tricked 是騙成功幾次；believed 是兩種加起來的塊數
+    const L = []; if (q.kept) L.push(['kept', `留住 ${q.kept}`, `留 ${q.kept}`]); if (q.lost) L.push(['lost', `被沒收 ${q.lost}`, `沒收 ${q.lost}`]); if (tr) L.push(['trick', `騙到主人 +${tr}`, `騙到 +${tr}`]); if (bel) L.push(['plus', `主人信了 +${bel}`, `信了 +${bel}`]); if (q.framed) L.push(['sad', `被冤枉 +${q.framed}`, `冤枉 +${q.framed}`])
+    return L.length ? L : [['none', '什麼都沒咬']]
+  }
   frame(t) {
     const v = this.s.view, sc = v && v.score; if (!sc) return; this.t0 ??= t; const k = t - this.t0, P = id => v.players.find(p => p.id === id), rows = [...sc.rows].sort((a, b) => b.after - a.after || b.gain - a.gain), last = v.round >= v.rounds
     const nxt = v.players[(v.players.findIndex(p => p.id === v.ownerId) + 1) % v.players.length], me = P(v.me.id); this.time(null)
-    this.say(last ? '最後一局結束，準備頒獎！' : nxt.id === v.me.id ? '下一局換你當主人' : `下一局主人是${nxt.name}`); text(this.go.querySelector('.lb'), me.ready || this.rdy ? '等其他人……' : last ? '看頒獎' : '下一局'); this.go.disabled = !!(me.ready || this.rdy)
-    const g = begin(this.cv); if (!g) return; const { ctx, w, h: H } = g; this.wall.paint(ctx, w, H, t)
-    fatText(ctx, `第 ${v.round} 局結算`, w / 2, 44, Math.min(40, w * 0.095), { fill: '#ffcf24', drop: '#e23b3b', wobble: 0.6 })
-    const W = Math.min(w - 20, w > 1000 && H > 700 ? 900 : 720), x0 = (w - W) / 2, top = 84, rh = Math.min((H - top - 96) / rows.length, w > 1000 ? 124 : 100)
-    rows.forEach((r, i) => { const p = P(r.id), y = top + rh * i, a = clamp((k - i * 0.12) * 4), own = r.id === v.ownerId; ctx.save(); ctx.globalAlpha = a; ctx.translate((1 - a) * -40, 0)
-      ctx.fillStyle = '#2a2025'; ctx.fillRect(x0, y + 5, W, rh - 9); ctx.fillStyle = r.id === v.me.id ? '#ffe27a' : '#fff8ea'; ctx.fillRect(x0 + 3, y + 8, W - 6, rh - 15); const s = rh * 0.86; head(ctx, p.dog, x0 + s * 0.6, y + rh * 0.46, s, r.gain > 0 ? 'proud' : own ? 'neutral' : 'sad')
-      ctx.fillStyle = '#2a2025'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; const nx = x0 + s * 1.16, fs = clamp(rh * 0.28, 15, 26); ctx.font = `900 ${fs}px ${FONT}`; const lt = this.s.lastTruth && this.s.lastTruth.results.find(q => q.id === r.id), sub = own ? '這局是主人' : lt && lt.caught ? '點心被沒收' : lt && lt.bonus ? (lt.bonus.kind === 'clean' ? '什麼都沒咬，清白獎' : '被冤枉了，給補償') : dogById[p.dog].name, thin = rh < 62
-      const f1 = thin ? 18 : fs; ctx.font = `900 ${f1}px ${FONT}`; const bx = x0 + W - 74 - fs * 3.3, room = Math.max(60, bx - nx - 14); ctx.fillText(p.name, nx, y + rh * (thin ? 0.5 : 0.36), room); const nw = Math.min(W * 0.3, ctx.measureText(p.name).width); ctx.font = `700 ${Math.max(13, fs * 0.68)}px ${FONT}`; ctx.fillText(sub, thin ? nx + nw + 10 : nx, y + rh * (thin ? 0.5 : 0.66), thin ? W * 0.34 : room)
-      const ga = clamp((k - 0.7 - i * 0.12) * 2); if (r.gain) drawTreat(ctx, bx + fs * 0.9, y + rh * 0.5, fs * 0.62 * back(clamp(ga * 1.6))); if (r.gain > 0 && ga > 0) this['g' + i] ||= (sfx('treat'), 1)
-      ctx.textAlign = 'right'; ctx.font = `900 ${fs}px ${FONT}`; ctx.fillStyle = r.gain ? '#c4261f' : '#7b6f66'; ctx.fillText(r.gain ? `×${r.gain}` : '沒拿到', x0 + W - 74, y + rh * 0.5); ctx.fillStyle = '#2a2025'; ctx.font = `900 ${fs * 1.7}px ${FONT}`; ctx.fillText(String(Math.round(r.before + r.gain * ga)), x0 + W - 18, y + rh * 0.51); ctx.restore() })
+    this.say(last ? '最後一局結束，準備頒獎！' : nxt.id === v.me.id ? '下一局換你當主人' : `下一局主人：${dogById[nxt.dog].name}（${nxt.name}）`); text(this.go.querySelector('.lb'), me.ready || this.rdy ? '等其他人……' : last ? '看頒獎' : '下一局'); this.go.disabled = !!(me.ready || this.rdy)
+    const g = begin(this.cv); if (!g) return; const { ctx, w: w0, h: H0 } = g; this.wall.paint(ctx, w0, H0, t)
+    const wide = w0 > H0, w = wide ? w0 - this.foot.offsetWidth : w0, H = wide ? H0 : H0 - this.foot.offsetHeight, flat = H < 430, tf = Math.min(flat ? 27 : 42, w * 0.095, H * 0.09), top = tf * 1.75
+    fatText(ctx, `第 ${v.round} 局結算`, w / 2, tf * 0.95, tf, { fill: '#ffcf24', drop: '#e23b3b', wobble: 0.6 })
+    const W = Math.min(w - 16, 860), x0 = (w - W) / 2, rh = Math.min((H - top - 6) / rows.length, 128), y0 = top + Math.max(0, (H - top - rh * rows.length) * 0.35)
+    rows.forEach((r, i) => {
+      const p = P(r.id), y = y0 + rh * i, a = clamp((k - i * 0.1) * 4), own = r.id === v.ownerId, s = Math.min(rh * 0.9, 104), mid = y + rh * 0.48; ctx.save(); ctx.globalAlpha = a; ctx.translate((1 - a) * -40, 0)
+      ctx.fillStyle = INK; ctx.fillRect(x0, y + 3, W, rh - 6); ctx.fillStyle = r.id === v.me.id ? '#ffe27a' : '#fff8ea'; ctx.fillRect(x0 + 3, y + 6, W - 6, rh - 13)
+      const C = this.why(v, r), lost = C.some(c => c[0] === 'lost'); head(ctx, p.dog, x0 + s * 0.56, mid, s, r.gain > 0 && !(lost && r.gain < 2) ? 'proud' : own ? 'neutral' : 'sad'); if (own) tie(ctx, x0 + s * 0.52, mid + s * 0.24, s * 0.24)
+      const fs = clamp(rh * 0.27, 15, 27), nx = x0 + s * 1.16, rw = clamp(W * 0.17, 56, 118), room = x0 + W - rw - nx - 6, one = rh < 54, y1 = one ? mid : y + rh * 0.31, y2 = one ? mid : y + rh * 0.68
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = INK; ctx.font = `900 ${fs}px ${FONT}`; const nm = dogById[p.dog].name; ctx.fillText(nm, nx, y1); const nw = ctx.measureText(nm).width; ctx.font = `700 ${Math.max(13, fs * 0.7)}px ${FONT}`; ctx.fillStyle = '#6b5a50'; if (!one) ctx.fillText(own ? `${p.name}　這局的主人` : p.name, nx + nw + 9, y1 + 1, Math.max(40, room - nw - 10))
+      // 一塊一塊的來源
+      let cf = clamp(rh * 0.2, 13, 20); const pad = 7, gap = 5, mW = () => { ctx.font = `800 ${cf}px ${FONT}`; return C.map(c => ctx.measureText(c[1]).width + pad * 2) }, left = one ? nw + 10 : 0; let ws = mW(), sum = ws.reduce((q, b) => q + b + gap, -gap); if (cf * (room - left) / sum < 12.5) { C.forEach(c => { if (c[2]) c[1] = c[2] }); ws = mW(); sum = ws.reduce((q, b) => q + b + gap, -gap) }   // 放不下就用短的說法，不要縮到看不見
+      if (sum > room - left) { cf = Math.max(10.5, cf * (room - left) / sum); ws = mW(); sum = ws.reduce((q, b) => q + b + gap, -gap) }
+      const sq = Math.min(1, (room - left) / sum); let x = nx + left; C.forEach(([c, tx], j) => { const b = back(clamp((k - 0.4 - i * 0.1 - j * 0.12) * 5)), W1 = ws[j] * sq, [bg, fg] = CHIP[c]; if (b > 0.01) { ctx.save(); ctx.translate(x + W1 / 2, y2); ctx.scale(b, b); ctx.fillStyle = bg; rr(ctx, -W1 / 2, -cf * 0.84, W1, cf * 1.68, 5); ctx.fill(); ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.font = `800 ${cf}px ${FONT}`; ctx.fillText(tx, 0, 1, W1 - 6); ctx.restore() } x += W1 + gap * sq })
+      // 右邊：這局 +幾、總共幾塊
+      const ga = clamp((k - 0.9 - i * 0.1) * 2); if (r.gain > 0 && ga > 0) this['g' + i] ||= (sfx('treat'), 1); const tx = x0 + W - 12, f2 = Math.min(rw * 0.42, rh * 0.5, 46); ctx.textAlign = 'right'; ctx.fillStyle = INK; ctx.font = `900 ${f2}px ${FONT}`; const tot = String(Math.round(r.before + r.gain * ga)); ctx.fillText(tot, tx, mid + 1); const tw = ctx.measureText(tot).width; ctx.font = `900 ${f2 * 0.56}px ${FONT}`; ctx.fillStyle = r.gain ? '#c4261f' : '#9a8d80'; if (ga > 0) ctx.fillText(`+${r.gain}`, tx - tw - 7, mid + f2 * 0.12); ctx.restore()
+    })
   }
 }
+
+// 電腦大螢幕的最終頁：右欄放寬、字放大，才不會空一大片
+const FIN = `@media (min-aspect-ratio: 1/1) and (min-height: 600px) { .final .fin-r { width: min(44%, 600px); gap: 16px; padding: 20px 28px; } .final .awards { gap: 14px; } .final .aw { grid-template-columns: clamp(72px, 11vh, 104px) 1fr; gap: 16px; padding: 12px 18px 12px 12px; border-width: 4px; } .final .aw-cv { width: 100%; height: auto; aspect-ratio: 1; } .final .aw b { display: block; font-size: clamp(25px, 3.4vh, 34px); line-height: 1.25; margin: 0; } .final .aw span { font-size: clamp(19px, 2.4vh, 24px); } .final .aw span small { font-size: .82em; } .final .aw p { font-size: clamp(18px, 2.3vh, 23px); line-height: 1.4; } .final .fin-b { gap: 16px; margin-top: 6px; } .final .fin-b .btn.big { min-height: 76px; font-size: 30px; } .final .fin-b .row .btn { min-height: 58px; font-size: 20px; } }`
 
 export class Final extends Shell {
   constructor(app) {
     super(app, 'final'); const s = this.s = app.session; this.cv = canvas('full'); this.box = h('div', { class: 'awards' }); this.podium = h('div', { class: 'pod' }, this.cv)
-    this.stage.append(h('div', { class: 'fin' }, this.podium, h('div', { class: 'fin-r' }, this.box, h('div', { class: 'fin-b' }, s.host ? btn('再來一場', () => s.again(), { cls: 'big yellow', t: 'again', sfx: 'bell', guard: true }) : h('p', { class: 'wait' }, '房主按「再來一場」就會直接開始'), h('div', { class: 'row' }, btn('分享結果', () => this.share(), { cls: 'white', t: 'share' }), btn('名場面', () => openPostcard(app), { cls: 'white', t: 'postcard', guard: true }), s.host ? btn('換玩法', () => sheet('帶大家回大廳？', h('div', { class: 'msg' }, h('p', null, '回大廳可以換狗、換玩法。這場的分數會清掉。'), btn('帶大家回去', () => { closeSheet(); s.toLobby() }, { cls: 'big yellow', t: 'tolobby-yes' }), btn('留在這裡', closeSheet, { cls: 'white' }))), { cls: 'white', t: 'tolobby', guard: true }) : btn('離開', () => app.leaveAsk(), { cls: 'white', t: 'leave', guard: true }))))))
+    this.stage.append(h('style', null, FIN), h('div', { class: 'fin' }, this.podium, h('div', { class: 'fin-r' }, this.box, h('div', { class: 'fin-b' }, s.host ? btn('再來一場', () => s.again(), { cls: 'big yellow', t: 'again', sfx: 'bell', guard: true }) : h('p', { class: 'wait' }, '房主按「再來一場」就會直接開始'), h('div', { class: 'row' }, btn('分享結果', () => this.share(), { cls: 'white', t: 'share' }), btn('名場面', () => openPostcard(app), { cls: 'white', t: 'postcard', guard: true }), s.host ? btn('換玩法', () => sheet('帶大家回大廳？', h('div', { class: 'msg' }, h('p', null, '回大廳可以換狗、換玩法。這場的分數會清掉。'), btn('帶大家回去', () => { closeSheet(); s.toLobby() }, { cls: 'big yellow', t: 'tolobby-yes' }), btn('留在這裡', closeSheet, { cls: 'white' }))), { cls: 'white', t: 'tolobby', guard: true }) : btn('離開', () => app.leaveAsk(), { cls: 'white', t: 'leave', guard: true }))))))
   }
   frame(t) {
     const v = this.s.view, sc = v && v.score; if (!sc) return; this.t0 ??= t; const k = t - this.t0, P = id => v.players.find(p => p.id === id); this.time(null); 
-    const win = (sc.winnerIds || []).map(id => P(id).name); if (!this.won) this.say('頒獎典禮開始！'); else this.say(win.length > 1 ? `平手！${win.join('、')}一起贏` : `${win[0]}贏了！`, 'good')
-    if (!this.built && sc.awards) { this.built = 1; const cvs = []; clear(this.box, sc.awards.map(a => { const c = canvas('aw-cv'); cvs.push([c, P(a.id).dog]); return h('div', { class: 'aw' }, c, h('div', null, h('b', null, a.title), h('span', null, P(a.id).name), h('p', null, a.why))) })); this.cvs = cvs }
+    const win = (sc.winnerIds || []).map(id => `${dogById[P(id).dog].name}（${P(id).name}）`); if (!this.won) this.say('頒獎典禮開始！'); else this.say(win.length > 1 ? `平手！${win.join('、')}一起贏` : `${win[0]}贏了！`, 'good')
+    if (!this.built && sc.awards) { this.built = 1; const cvs = []; clear(this.box, sc.awards.map(a => { const c = canvas('aw-cv'); cvs.push([c, P(a.id).dog]); return h('div', { class: 'aw' }, c, h('div', null, h('b', null, a.title), h('span', null, `${dogById[P(a.id).dog].name} `, h('small', null, P(a.id).name)), h('p', null, a.why))) })); this.cvs = cvs }
     for (const [c, d] of this.cvs || []) { const g = begin(c); if (g) badge(g.ctx, d, g.w / 2, g.h / 2, g.w * 0.94) }
     const g = begin(this.cv); if (!g) return; const st = drawCeremony(g.ctx, g.w, g.h, { t: k, ranks: ranks(v) }); if (st && st.win && !this.won) { this.won = true; sfx('win'); this.app.shake(8) } if (st && st.done) this.over = true; cls(this.box, 'wait-win', !this.over)
   }
